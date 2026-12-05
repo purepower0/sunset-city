@@ -82,9 +82,9 @@ export class Traffic {
       const pos = car.position;
       const d = Math.hypot(pos.x - pp.x, pos.z - pp.z);
       // despawn far away (never the player's car)
-      if (d > 260 && car !== g.player.vehicle) { this.remove(car); continue; }
+      if (d > 260 && car !== g.player.vehicle && !(car.police && g.police.stars > 0 && d < 400)) { this.remove(car); continue; }
       if (car.driver === 'ai') this.drive(car, dt);
-      else if (car !== g.player.vehicle) { car.throttle = 0; car.steerInput = 0; car.handbrake = 0; }
+      else if (car.driver === null) { car.throttle = 0; car.steerInput = 0; car.handbrake = car.dead ? 1 : car.handbrake; }
     }
   }
 
@@ -127,6 +127,7 @@ export class Traffic {
     };
     for (const o of this.cars) if (o !== car) { const p = o.position; check(p.x, p.z, 2.2); }
     for (const p of g.peds.list) if (!p.dead) check(p.h.x, p.h.z, 1.6);
+    for (const c of g.police.cops) if (!c.dead) check(c.h.x, c.h.z, 1.6);
     const pp = g.player.vehicle ? null : g.player.position;
     if (pp) check(pp.x, pp.z, 1.8);
     return best;

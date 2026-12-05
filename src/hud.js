@@ -1,4 +1,5 @@
 import { N, P, SIZE, BEACH_Z, SHORE_Z, districtOf } from './city.js';
+import { WEAPONS } from './weapons.js';
 
 const NAMES = { downtown: 'Downtown', midtown: 'Midtown', residential: 'Palm Heights', beach: 'Sunset Beach' };
 const $ = (q) => document.querySelector(q);
@@ -9,6 +10,16 @@ export class Hud {
     this.map = $('#minimap'); this.ctx = this.map.getContext('2d');
     this.speed = $('#speed'); this.area = $('#area'); this.fps = $('#fps'); this.hint = $('#hint'); this.toastEl = $('#toast');
     this.lastArea = '';
+    this.starsEl = $('#stars'); this.wname = $('#wname'); this.wammo = $('#wammo');
+    this.hp = $('#hp'); this.ar = $('#ar'); this.cross = $('#cross'); this.hurtEl = $('#hurt');
+    this.bannerEl = $('#banner'); this.hurtV = 0; this.lastStars = -1;
+  }
+  flashStars() { this.starsEl.classList.remove('flash'); void this.starsEl.offsetWidth; this.starsEl.classList.add('flash'); }
+  hurt(d) { this.hurtV = Math.min(1, this.hurtV + d / 30); }
+  banner(title, sub) {
+    if (!title) { this.bannerEl.classList.add('hidden'); return; }
+    $('#banner-t').textContent = title; $('#banner-s').textContent = sub || '';
+    this.bannerEl.classList.remove('hidden');
   }
   toast(msg, ms = 2500) {
     this.toastEl.textContent = msg; this.toastEl.classList.add('on');
@@ -36,6 +47,21 @@ export class Hud {
     else if (g.traffic.cars.some((c) => c.position.distanceTo(pl.position) < 4.2)) hint = 'F: enter vehicle';
     if (this.hint.textContent !== hint) this.hint.textContent = hint;
     this.drawMap(p, g.camYaw);
+    // wanted stars
+    const s = g.police.stars, search = s > 0 && !g.police.seen;
+    const key = s + (search ? 's' : '');
+    if (key !== this.lastStars) { this.lastStars = key; this.starsEl.innerHTML = s ? [1, 2, 3, 4, 5].map((i) => `<span class="${i <= s ? 'on' : 'off'}">★</span>`).join('') : ''; this.starsEl.classList.toggle('search', search); }
+    // weapon, ammo, health
+    const a = pl.arsenal, w = a.weapon;
+    this.wname.textContent = w.name;
+    this.wammo.textContent = w.melee ? '' : a.reloading > 0 ? 'Reloading…' : `${a.clip[a.current]} / ${a.ammo[a.current]}`;
+    this.hp.style.width = Math.max(0, pl.health) + '%'; this.ar.style.width = Math.max(0, pl.armor) + '%';
+    this.ar.parentElement.style.visibility = pl.armor > 0 ? 'visible' : 'hidden';
+    const showCross = !pl.dead && !w.melee && (pl.aiming || car || g.input.mouseDown);
+    this.cross.style.display = showCross || (!w.melee && !car) ? 'block' : 'none';
+    this.cross.classList.toggle('dot', !pl.aiming && !car);
+    this.hurtV = Math.max(0, this.hurtV - 0.02);
+    this.hurtEl.style.opacity = Math.max(this.hurtV, pl.health < 30 && !pl.dead ? 0.35 + Math.sin(g.time * 6) * 0.1 : 0);
   }
   drawMap(p, yaw) {
     const c = this.ctx, W = this.map.width, H = this.map.height, s = 0.55; // px per metre
@@ -63,8 +89,14 @@ export class Hud {
     // cars
     for (const car of this.game.traffic.cars) {
       if (car === this.game.player.vehicle) continue;
-      const q = car.position; c.fillStyle = '#c8ccd2'; c.fillRect(q.x - 2.5, q.z - 2.5, 5, 5);
+      const q = car.position;
+      if (car.police && !car.dead) { c.fillStyle = Math.floor(this.game.time * 4) % 2 ? '#ff3b3b' : '#3b7bff'; c.beginPath(); c.arc(q.x, q.z, 5, 0, 7); c.fill(); }
+      else { c.fillStyle = '#c8ccd2'; c.fillRect(q.x - 2.5, q.z - 2.5, 5, 5); }
     }
+    for (const cop of this.game.police.cops) if (!cop.dead) { c.fillStyle = '#5a8cff'; c.beginPath(); c.arc(cop.h.x, cop.h.z, 3.5, 0, 7); c.fill(); }
+    for (const pk of this.game.pickups.list) if (pk.g.visible) { c.fillStyle = pk.type === 'health' ? '#5cff7a' : pk.type === 'armor' ? '#4fb6ff' : '#ffd27a'; c.fillRect(pk.pos.x - 3, pk.pos.z - 3, 6, 6); }
+    const heli = this.game.police.heli;
+    if (heli && !heli.dead) { c.fillStyle = '#ff3b3b'; c.beginPath(); c.arc(heli.obj.position.x, heli.obj.position.z, 7, 0, 7); c.fill(); }
     c.restore();
     // player arrow (always points up = camera direction)
     const car = this.game.player.vehicle;
