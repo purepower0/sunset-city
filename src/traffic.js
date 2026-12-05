@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Vehicle } from './vehicle.js';
-import { N, P, RW, LANES } from './city.js';
+import { N, P, RW, LANES, PARK } from './city.js';
 import { clamp, angleDiff } from './util.js';
 
 // Lanes run along the road grid. A car drives node -> node; at each intersection it picks
@@ -14,7 +14,27 @@ function laneLine(node, d, off) {
 }
 
 export class Traffic {
-  constructor(game) { this.game = game; this.cars = []; this.max = game.quality.traffic; this.spawnT = 0; }
+  constructor(game) { this.game = game; this.cars = []; this.max = game.quality.traffic; this.maxParked = Math.round(game.quality.traffic * 0.8); this.spawnT = 0; this.parkT = 0; }
+
+  // a parked car along a curb, 40-150 m from the player
+  spawnParked(near) {
+    for (let tries = 0; tries < 12; tries++) {
+      const k = Math.floor(Math.random() * (N + 1)), seg = Math.floor(Math.random() * N);
+      const alongX = Math.random() < 0.5, side = Math.random() < 0.5 ? 1 : -1;
+      const t = seg * P + RW + 10 + Math.random() * (P - 2 * RW - 20);
+      const x = alongX ? t : k * P + side * PARK, z = alongX ? k * P + side * PARK : t;
+      const d = Math.hypot(x - near.x, z - near.z);
+      if (d < 40 || d > 150) continue;
+      if (this.cars.some((c) => { const p = c.position; return Math.hypot(p.x - x, p.z - z) < 7; })) continue;
+      // face the direction of traffic on that side of the road
+      const dir = alongX ? (side > 0 ? [1, 0] : [-1, 0]) : (side > 0 ? [0, -1] : [0, 1]);
+      const v = new Vehicle(this.game, x, 0.9, z, Math.atan2(-dir[1], dir[0]));
+      v.parked = true; v.handbrake = 1;
+      this.cars.push(v);
+      return v;
+    }
+    return null;
+  }
 
   validDirs(node, from) {
     const out = [];
@@ -49,7 +69,7 @@ export class Traffic {
       const t = i / 6, u = 1 - t;
       pts.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * p2[1]]);
     }
-    return { pts, next: b, nd, turn: nd !== d };
+    return { pts, next: b, nd, turn: nd !== d, a, d, straight: pts.length - 6 };
   }
 
   spawn(nearPos) {
@@ -78,11 +98,13 @@ export class Traffic {
     const g = this.game, pp = g.focusPosition();
     this.spawnT -= dt;
     if (this.spawnT <= 0 && this.cars.filter((c) => c.driver === 'ai').length < this.max) { this.spawnT = 0.25; this.spawn(pp); }
+    this.parkT -= dt;
+    if (this.parkT <= 0 && this.cars.filter((c) => c.parked && !c.driver).length < this.maxParked) { this.parkT = 0.3; this.spawnParked(pp); }
     for (const car of [...this.cars]) {
       const pos = car.position;
       const d = Math.hypot(pos.x - pp.x, pos.z - pp.z);
       // despawn far away (never the player's car)
-      if (d > 260 && car !== g.player.vehicle && !(car.police && g.police.stars > 0 && d < 400)) { this.remove(car); continue; }
+      if (d > (car.parked ? 190 : 260) && car !== g.player.vehicle && !(car.police && g.police.stars > 0 && d < 400)) { this.remove(car); continue; }
       if (car.driver === 'ai') this.drive(car, dt);
       else if (car.driver === null) { car.throttle = 0; car.steerInput = 0; car.handbrake = car.dead ? 1 : car.handbrake; }
     }
@@ -104,12 +126,21 @@ export class Traffic {
     const turning = ai.path.turn && ai.i > ai.path.pts.length - 9;
     if (turning) target = 6.5;
     if (Math.abs(err) > 0.5) target = Math.min(target, 5);
+    // traffic lights: stop at the line on red (and on yellow if there's room to stop)
+    const pth = ai.path;
+    if (ai.i < pth.straight) {
+      const along = (pos.x - pth.a[0] * P) * pth.d[0] + (pos.z - pth.a[1] * P) * pth.d[1];
+      const stopAt = P - RW - 4.6 - 2.4;
+      const toLine = stopAt - along;
+      const light = this.game.city.signalFor(pth.d[0] !== 0);
+      if (toLine > -0.5 && toLine < 45 && (light === 'red' || (light === 'yellow' && toLine > 14))) target = Math.min(target, Math.max(0, toLine * 0.45));
+    }
     const block = this.obstacleAhead(car);
     if (block < 22) target = Math.min(target, Math.max(0, (block - 7) * 0.8));
     const v = car.speed;
     car.throttle = v < target - 0.5 ? clamp((target - v) * 0.4, 0.2, 0.8) : v > target + 1 ? -clamp((v - target) * 0.3, 0.2, 1) : 0;
     if (target === 0 && v < 0.5) car.throttle = 0;
-    car.handbrake = 0;
+    car.handbrake = target < 0.3 && Math.abs(v) < 1.5 ? 1 : 0; // hold still at lights / behind cars
     // stuck or flipped: give up and get despawned when out of sight
     if (car.isUpsideDown() || (Math.abs(v) < 0.3 && block > 22)) ai.stuck += dt; else ai.stuck = 0;
     if (ai.stuck > 6) { car.driver = null; }

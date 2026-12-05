@@ -5,13 +5,23 @@ import { Sound } from './audio.js';
 import { explode } from './combat.js';
 import { CAR_GROUPS, WHEEL_FILTER } from './physics.js';
 
-const WHEELS = [ // x (forward), z (side) in model space; front wheels first
-  [1.38, -0.80], [1.38, 0.80], [-1.38, -0.80], [-1.38, 0.80],
-];
-const CONN_Y = 0.6, REST = 0.3, RADIUS = 0.34;
+// Vehicle types (models made in Blender to match): size, wheels, mass and power
+export const TYPES = {
+  sedan:  { L: 4.75, W: 1.84, wb: 2.78, R: 0.34, tw: 0.24, zb: 0.30, zt: 0.90, roof: 1.44, mass: 1350, power: 5800, top: 52, weight: 35 },
+  hatch:  { L: 4.15, W: 1.78, wb: 2.55, R: 0.33, tw: 0.22, zb: 0.30, zt: 0.90, roof: 1.48, mass: 1100, power: 5000, top: 47, weight: 22 },
+  suv:    { L: 4.85, W: 1.96, wb: 2.85, R: 0.39, tw: 0.28, zb: 0.42, zt: 1.10, roof: 1.84, mass: 1950, power: 8200, top: 46, weight: 20 },
+  pickup: { L: 5.40, W: 1.98, wb: 3.30, R: 0.40, tw: 0.28, zb: 0.45, zt: 1.10, roof: 1.86, mass: 2050, power: 8400, top: 45, weight: 13 },
+  coupe:  { L: 4.50, W: 1.88, wb: 2.62, R: 0.34, tw: 0.26, zb: 0.24, zt: 0.78, roof: 1.22, mass: 1250, power: 7600, top: 62, weight: 10 },
+};
+export function randomType() {
+  let r = Math.random() * Object.values(TYPES).reduce((a, t) => a + t.weight, 0);
+  for (const [k, t] of Object.entries(TYPES)) { r -= t.weight; if (r <= 0) return k; }
+  return 'sedan';
+}
+const REST = 0.3;
 const PAINTS = [0xb8bcc2, 0x1d1f22, 0xe8e8e6, 0x7a1414, 0x183a6b, 0x2e4a2e, 0x8a6a3a, 0x4b4f55, 0x9c9fa3, 0x5a1d2e, 0xc4b59a, 0x234a5a];
 
-const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _f = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _f = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _y = new THREE.Vector3(0, 1, 0);
 
 export class Vehicle {
   constructor(game, x, y, z, yaw, color, opts = {}) {
@@ -22,12 +32,17 @@ export class Vehicle {
     this.throttle = 0; this.steerInput = 0; this.brake = 0; this.handbrake = 0;
     this.steer = 0;
     this.police = !!opts.police; this.siren = false; this.fireT = 0; this.dead = false; this.prevV = null; this.smokeT = 0;
+    this.type = opts.type || (this.police ? 'sedan' : randomType());
+    const T = this.spec = TYPES[this.type];
+    const track = T.W / 2 - T.tw / 2 - 0.05;
+    this.wheelPos = [[T.wb / 2, -track], [T.wb / 2, track], [-T.wb / 2, -track], [-T.wb / 2, track]];
+    this.connY = T.R + 0.26; this.radius = T.R;
     if (this.police) color = 0x0f1318;
 
     // ---- visuals
     this.obj = new THREE.Group();
-    const src = assets.models.sedan;
-    const bodySrc = src.getObjectByName('car_body');
+    const src = assets.models[this.type] || assets.models.sedan;
+    const bodySrc = src.getObjectByName('car_body') || src.children.find((o) => !/^wheel/i.test(o.name));
     const body = bodySrc.clone(true);
     const mats = [];
     body.traverse((o) => {
@@ -40,14 +55,14 @@ export class Vehicle {
     if (this.paint) { this.paint.color.setHex(color ?? PAINTS[Math.floor(Math.random() * PAINTS.length)]); this.paint.envMapIntensity = 1.2; this.paint.roughness = 0.25; this.paint.metalness = 0.55; }
     this.lightsMats = mats.filter((m) => m.name === 'car_headlight' || m.name === 'car_taillight');
     this.obj.add(body);
-    const wheelSrc = src.getObjectByName('wheel');
-    this.wheels = WHEELS.map(([wx, wz], i) => {
+    const wheelSrc = src.getObjectByName('wheel') || src.children.find((o) => /^wheel/i.test(o.name));
+    this.wheels = this.wheelPos.map(([wx, wz], i) => {
       const pivot = new THREE.Group();
       const w = wheelSrc.clone(true);
-      if (wz < 0) w.rotation.y = Math.PI; // rim faces outward on both sides
+      if (wz > 0) w.rotation.y = Math.PI; // the model's rim faces -Z: flip the right-hand wheels so both face outward
       w.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       pivot.add(w);
-      pivot.position.set(wx, RADIUS, wz);
+      pivot.position.set(wx, T.R, wz);
       this.obj.add(pivot);
       return { pivot, mesh: w, spin: 0 };
     });
@@ -59,16 +74,17 @@ export class Vehicle {
       .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw))
       .setLinearDamping(0.05).setAngularDamping(0.8).setCcdEnabled(true);
     this.body = world.createRigidBody(rb);
-    world.createCollider(R.ColliderDesc.cuboid(2.28, 0.3, 0.9).setTranslation(0, 0.72, 0)
-      .setMassProperties(1300, { x: 0.05, y: 0.45, z: 0 }, { x: 900, y: 2600, z: 2400 }, { w: 1, x: 0, y: 0, z: 0 })
+    const hy = (T.zt - T.zb) / 2;
+    world.createCollider(R.ColliderDesc.cuboid(T.L / 2 - 0.08, hy, T.W / 2 - 0.04).setTranslation(0, T.zb + hy, 0)
+      .setMassProperties(T.mass, { x: 0.05, y: T.zb + 0.15, z: 0 }, { x: T.mass * 0.7, y: T.mass * 2, z: T.mass * 1.85 }, { w: 1, x: 0, y: 0, z: 0 })
       .setFriction(0.4).setRestitution(0.1).setCollisionGroups(CAR_GROUPS), this.body);
-    world.createCollider(R.ColliderDesc.cuboid(1.2, 0.25, 0.75).setTranslation(-0.35, 1.2, 0).setDensity(0).setFriction(0.4).setCollisionGroups(CAR_GROUPS), this.body);
+    world.createCollider(R.ColliderDesc.cuboid(T.L * 0.25, (T.roof - T.zt) / 2, T.W * 0.42).setTranslation(-0.3, (T.roof + T.zt) / 2, 0).setDensity(0).setFriction(0.4).setCollisionGroups(CAR_GROUPS), this.body);
     this.body.userData = { vehicle: this };
     const vc = this.vc = world.createVehicleController(this.body);
     vc.indexUpAxis = 1;
     vc.setIndexForwardAxis = 0;
-    WHEELS.forEach(([wx, wz]) => {
-      vc.addWheel({ x: wx, y: CONN_Y, z: wz }, { x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 1 }, REST, RADIUS);
+    this.wheelPos.forEach(([wx, wz]) => {
+      vc.addWheel({ x: wx, y: this.connY, z: wz }, { x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 1 }, REST, T.R);
     });
     for (let i = 0; i < 4; i++) {
       vc.setWheelSuspensionStiffness(i, 280);
@@ -76,42 +92,67 @@ export class Vehicle {
       vc.setWheelSuspensionRelaxation(i, 11);
       vc.setWheelMaxSuspensionTravel(i, 0.25);
       vc.setWheelMaxSuspensionForce(i, 60000);
-      vc.setWheelFrictionSlip(i, i < 2 ? 2.4 : 2.2);
+      vc.setWheelFrictionSlip(i, i < 2 ? 3.0 : 2.7);
       vc.setWheelSideFrictionStiffness(i, 1.0);
     }
+    this.thr = 0;
   }
 
-  get position() { const t = this.body.translation(); return _v.set(t.x, t.y, t.z); }
+  get position() { const t = this.body.translation(); return new THREE.Vector3(t.x, t.y, t.z); } // fresh vector: callers compare cars
   get speed() { return this.vc.currentVehicleSpeed(); } // m/s along forward axis
   forward(out = _f) { const r = this.body.rotation(); return out.set(1, 0, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w)); }
   yaw() { const f = this.forward(); return Math.atan2(-f.z, f.x); }
 
   // inputs: throttle -1..1, steer -1..1 (positive = left), handbrake 0/1
   control(dt) {
-    const vc = this.vc;
+    const vc = this.vc, body = this.body;
     const v = this.speed, av = Math.abs(v);
-    const maxSteer = lerp(0.62, 0.16, clamp(av / 45, 0, 1));
-    this.steer = lerp(this.steer, this.steerInput * maxSteer, 1 - Math.exp(-10 * dt));
+    // steering: less lock at speed, rate-limited so taps don't jerk the car, quicker to re-centre
+    const maxSteer = lerp(0.6, 0.12, clamp(av / 40, 0, 1));
+    const want = this.steerInput * maxSteer;
+    const rate = (Math.abs(want) < Math.abs(this.steer) ? 3.5 : 2.2) * dt;
+    this.steer += clamp(want - this.steer, -rate, rate);
     vc.setWheelSteering(0, this.steer); vc.setWheelSteering(1, this.steer);
+    // throttle ramps in instead of slamming to 100%
+    this.thr = this.thr ?? 0;
+    this.thr += clamp(this.throttle - this.thr, -6 * dt, 4 * dt);
     let engine = 0, brake = 0;
-    const t = this.throttle;
-    const top = 52; // ~185 km/h
-    if (t > 0) { if (v < -1) brake = 60 * t; else engine = 5200 * t * clamp(1 - v / top, 0, 1); }
-    else if (t < 0) { if (v > 1) brake = 70 * -t; else engine = 2600 * t * clamp(1 + v / 15, 0, 1); }
-    else brake = 2.5; // engine braking / rolling resistance
+    const t = this.thr;
+    const top = this.spec.top;
+    // a simple torque curve: strong pull low down, tapering toward top speed
+    const curve = clamp(1 - Math.pow(Math.max(0, v) / top, 1.6), 0, 1);
+    const pw = this.spec.power, mk = this.spec.mass / 1350;
+    if (t > 0.05) { if (v < -1) brake = 55 * t * mk; else engine = pw * t * curve; }
+    else if (t < -0.05) { if (v > 1) brake = 65 * -t * mk; else engine = pw * 0.5 * t * clamp(1 + v / 14, 0, 1); }
+    else brake = 1.8; // engine braking / rolling resistance
     if (this.dead) { engine = 0; brake = 4; }
     for (let i = 0; i < 4; i++) vc.setWheelBrake(i, brake);
     vc.setWheelEngineForce(2, engine); vc.setWheelEngineForce(3, engine);
     // handbrake locks the rear and lets it slide
     const hb = this.handbrake;
-    vc.setWheelBrake(2, brake + hb * 40); vc.setWheelBrake(3, brake + hb * 40);
-    vc.setWheelSideFrictionStiffness(2, hb ? 0.35 : 1.0); vc.setWheelSideFrictionStiffness(3, hb ? 0.35 : 1.0);
+    vc.setWheelBrake(2, brake + hb * 30); vc.setWheelBrake(3, brake + hb * 30);
+    const rearGrip = hb ? 0.3 : 1.0;
+    vc.setWheelSideFrictionStiffness(2, rearGrip); vc.setWheelSideFrictionStiffness(3, rearGrip);
 
-    // arcade helpers: downforce for grip at speed, gentle self-righting in the air
     let ground = 0;
     for (let i = 0; i < 4; i++) if (vc.wheelIsInContact(i)) ground++;
-    if (ground >= 2) this.body.addForce({ x: 0, y: -av * av * 2.2, z: 0 }, true);
     this.grounded = ground;
+    // forces are persistent in Rapier: clear last step's before adding new ones
+    body.resetForces(true); body.resetTorques(true);
+    const r = body.rotation(); _q.set(r.x, r.y, r.z, r.w);
+    const up = _u.set(0, 1, 0).applyQuaternion(_q);
+    const av3 = body.angvel();
+    if (ground >= 2) {
+      // downforce for grip at speed
+      body.addForce({ x: 0, y: -Math.min(av * av * 1.6, 9000), z: 0 }, true);
+      // anti-roll / anti-pitch: resist tipping like real anti-roll bars (yaw untouched)
+      const tilt = _w.crossVectors(up, _y);
+      body.addTorque({ x: tilt.x * 9000 - av3.x * 1800, y: 0, z: tilt.z * 9000 - av3.z * 1800 }, true);
+    } else {
+      // airborne: gently level out so jumps land on the wheels more often
+      const tilt = _w.crossVectors(up, _y);
+      body.addTorque({ x: tilt.x * 2500 - av3.x * 600, y: 0, z: tilt.z * 2500 - av3.z * 600 }, true);
+    }
   }
 
   prePhysics(dt) { this.control(dt); this.vc.updateVehicle(dt, undefined, WHEEL_FILTER); }
@@ -124,10 +165,10 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
       const len = vc.wheelSuspensionLength(i) ?? REST;
-      w.pivot.position.y = CONN_Y - len;
+      w.pivot.position.y = this.connY - len;
       w.pivot.rotation.y = i < 2 ? this.steer : 0;
       const rot = vc.wheelRotation(i) ?? 0;
-      w.mesh.rotation.z = WHEELS[i][1] < 0 ? rot : -rot; // left wheels are mirrored
+      w.mesh.rotation.z = this.wheelPos[i][1] > 0 ? rot : -rot; // right wheels are mirrored
     }
   }
 

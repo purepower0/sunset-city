@@ -47,6 +47,22 @@ function make(style) {
     r.fillStyle = '#141414'; r.fillRect(x, y, w, h); // glass: glossy
   }
   if (S.band) { c.fillStyle = S.band; c.fillRect(0, H - 10, W, 10); }
+  if (S.sign) {
+    // sign band across the top of the shopfront: white so the per-building tint colours it
+    c.fillStyle = '#f4f4f4'; c.fillRect(0, 0, W, 64 * 0.95);
+    c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(0, 64 * 0.95, W, 5);
+    // abstract lettering blocks
+    c.fillStyle = 'rgba(20,20,20,0.75)';
+    for (let x = 30; x < W - 40; x += 26 + (x % 3) * 6) c.fillRect(x, 18, 16 + (x % 5) * 3, 24);
+    r.fillStyle = '#9a9a9a'; r.fillRect(0, 0, W, 64);
+  }
+  if (S.balcony) {
+    const by = (S.windows[0].y + S.windows[0].h) * 64 - 6;
+    c.fillStyle = 'rgba(30,30,32,0.9)';
+    c.fillRect(0.4 * 64, by - 52, (S.bay - 0.8) * 64, 5); // rail
+    for (let x = 0.4 * 64; x <= (S.bay - 0.4) * 64; x += 12) c.fillRect(x, by - 52, 3, 52);
+    c.fillStyle = 'rgba(0,0,0,0.22)'; c.fillRect(0.3 * 64, by, (S.bay - 0.6) * 64, 10); // slab shadow
+  }
   const map = new THREE.CanvasTexture(col);
   map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping;
   const rmap = new THREE.CanvasTexture(rough);
@@ -69,6 +85,13 @@ export const FACADE_STYLES = {
   brick: { bay: 3.5, floor: 3.4, wall: 'rectangular_facade_tiles', frame: '#e8e2d6', glassTop: '#4b5866', glassBottom: '#1d252e', sill: true, blinds: true,
     windows: [{ x: 0.9, y: 0.8, w: 1.7, h: 1.8, split: 2, hsplit: 0.3 }] },
 };
+
+// ground-floor shops: big display windows, a door, and a sign band (tinted per building by vertex colour)
+FACADE_STYLES.shop = { bay: 5, floor: 4.6, wall: 'concrete_tile_facade', frame: '#e9e9e9', glassTop: '#3e4a56', glassBottom: '#151b22',
+  windows: [{ x: 0.3, y: 1.25, w: 3.0, h: 3.0, split: 2, hsplit: 0.12 }, { x: 3.65, y: 1.55, w: 1.1, h: 2.7, split: 1 }], band: null, sign: true };
+// apartments: window + small balcony railing on every bay
+FACADE_STYLES.apartment = { bay: 4.2, floor: 3.1, wall: 'white_stucco', frame: '#ddd8cf', glassTop: '#4a5664', glassBottom: '#1c232c', sill: false, balcony: true, blinds: true,
+  windows: [{ x: 0.7, y: 0.45, w: 2.8, h: 2.0, split: 3 }] };
 
 export function buildFacadeMaterials() {
   const out = {};

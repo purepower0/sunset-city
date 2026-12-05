@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createPhysics, groups, G_STATIC, SHOT_FILTER } from './physics.js';
 import { loadAll, assets } from './assets.js';
-import { City, P } from './city.js';
+import { City, P, RW, PARK } from './city.js';
 import { Vehicle } from './vehicle.js';
 import { HumanRenderer } from './humans.js';
 import { Player } from './player.js';
@@ -15,13 +15,15 @@ import { Pickups } from './pickups.js';
 import { Sound } from './audio.js';
 import { WEAPONS, ORDER, fireWeapon } from './weapons.js';
 import { castShot } from './combat.js';
+import { CameraRig } from './camera.js';
+import { PostFX } from './postfx.js';
 import { loadQuality, saveQuality, PRESETS } from './quality.js';
-import { clamp, damp, angleDiff } from './util.js';
+import { clamp, damp, angleDiff, store } from './util.js';
 
 const $ = (q) => document.querySelector(q);
 const STATIC_ONLY = groups(0xffff, G_STATIC);
-const HOSPITAL = new THREE.Vector3(2 * P + 9, 1.2, 4 * P + 40);
-const STATION = new THREE.Vector3(7 * P + 9, 1.2, 7 * P + 50);
+const HOSPITAL = new THREE.Vector3(2 * P + RW + 2, 1.2, 4 * P + 40);
+const STATION = new THREE.Vector3(7 * P + RW + 2, 1.2, 7 * P + 50);
 
 class Game {
   async init() {
@@ -45,21 +47,25 @@ class Game {
 
     // lighting: HDRI sky for ambient light + reflections, one shadow-casting sun
     this.scene.environment = assets.env;
-    this.scene.environmentIntensity = 0.95;
+    this.scene.environmentIntensity = 0.75;
     this.scene.background = assets.sky;
-    this.scene.backgroundIntensity = 0.9;
-    this.scene.fog = new THREE.FogExp2(0xbfd0de, 1.38 / q.far); // ~85% haze at the draw distance
-    const sun = this.sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
-    this.sunDir = new THREE.Vector3(0.45, 0.75, 0.35).normalize();
+    this.scene.backgroundIntensity = 1.0;
+    this.scene.fog = new THREE.FogExp2(0xcfc6b8, 1.2 / q.far); // warm afternoon haze, ~75% at the draw distance
+    const sun = this.sun = new THREE.DirectionalLight(0xffd6a0, 3.4);
+    // aim the sun where it actually is in the sky photo (kept above ~22 degrees so streets aren't all in shade)
+    this.sunDir = assets.sunDir.clone();
+    if (this.sunDir.y < 0.38) { this.sunDir.y = 0.38; this.sunDir.normalize(); }
+    this.hemi = new THREE.HemisphereLight(0xbfd4ff, 0x8a7a66, 0.25); this.scene.add(this.hemi);
     sun.castShadow = q.shadows;
     if (q.shadows) {
       sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
-      const s = q.shadowSize >= 2048 ? 75 : 55;
-      Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 500 });
-      sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+      const s = q.shadowSize >= 4096 ? 90 : 70;
+      Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 600 });
+      sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.05; sun.shadow.radius = 2;
     }
     this.scene.add(sun, sun.target);
 
+    this.post = new PostFX(r, this.scene, this.camera, q);
     this.city = new City(this.scene, this.physics, q);
     this.humans = new HumanRenderer(this.scene);
     this.fx = new Fx(this.scene);
@@ -68,17 +74,18 @@ class Game {
 
     // start on a midtown sidewalk with a car parked at the curb
     const bx = 4, bz = 6;
-    this.spawnPoint = new THREE.Vector3(bx * P + 7 + 2, 1.2, bz * P + 30);
+    this.spawnPoint = new THREE.Vector3(bx * P + RW + 2, 1.2, bz * P + 30);
     this.player = new Player(this, this.spawnPoint.x, this.spawnPoint.z);
     this.player.yaw = -Math.PI / 2;
     this.traffic = new Traffic(this);
     this.peds = new Peds(this);
     this.police = new Police(this);
     this.pickups = new Pickups(this);
-    const parked = new Vehicle(this, bx * P + 5.3, 0.9, bz * P + 36, Math.PI / 2, 0x7a1414);
+    const parked = new Vehicle(this, bx * P + PARK, 0.9, bz * P + 36, Math.PI / 2, 0x7a1414);
     this.traffic.add(parked);
     this.camYaw = -Math.PI / 2 - 0.5; this.camPitch = 0.2; this.camDist = 4.6; this.lastMouse = 0; this.aimBlend = 0;
-    this.camPos = new THREE.Vector3().copy(this.spawnPoint).add(new THREE.Vector3(-5, 2, 0));
+    this.rig = new CameraRig(this);
+    this.rig.yaw = this.camYaw; this.rig.snapTo(this.spawnPoint.clone().add(new THREE.Vector3(0, 0.6, 0)));
     this.acc = 0; this.time = 0; this.respawnT = 0;
     this.fps = 60; this.fpsT = 0; this.frames = 0;
     this.setupMenu();
@@ -111,6 +118,14 @@ class Game {
     sel.value = this.quality.id;
     sel.onchange = () => { saveQuality(sel.value); $('#q-note').textContent = 'Reloading to apply…'; setTimeout(() => location.reload(), 300); };
     $('#resume').onclick = () => this.togglePause(false);
+    const rig = () => this.rig;
+    const sens = $('#sens'), fov = $('#fov'), inv = $('#invy');
+    sens.value = store.get('sens', 1); fov.value = store.get('fov', 64); inv.checked = store.get('invertY', false);
+    const show = () => { $('#sens-v').textContent = (+sens.value).toFixed(2); $('#fov-v').textContent = fov.value + '°'; };
+    show();
+    sens.oninput = () => { store.set('sens', +sens.value); if (rig()) rig().sens = +sens.value; show(); };
+    fov.oninput = () => { store.set('fov', +fov.value); if (rig()) rig().baseFov = +fov.value; show(); };
+    inv.onchange = () => { store.set('invertY', inv.checked); if (rig()) rig().invertY = inv.checked; };
     addEventListener('keydown', (e) => { if (e.code === 'Escape' || e.code === 'KeyP') { if (this.running) this.togglePause(); } });
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && this.running && !this.paused) this.togglePause(true); });
   }
@@ -150,7 +165,7 @@ class Game {
     best.driver = 'player'; best.ai = null; best.handbrake = 0; best.siren = false;
     pl.vehicle = best;
     pl.collider.setEnabled(false);
-    this.lastMouse = -10;
+    this.rig.lastMouse = -10;
   }
   ejectDriver(car) {
     // the old driver stumbles out and runs off
@@ -301,49 +316,11 @@ class Game {
 
   updateCamera(dt) {
     const [mx, my] = this.input.takeMouse();
-    if (mx || my) this.lastMouse = this.time;
-    const pl = this.player, cam = this.camera;
-    const aiming = pl.aiming && !pl.vehicle;
-    const sens = aiming ? 0.0014 : 0.0025;
-    this.camYaw -= mx * sens;
-    this.camPitch = clamp(this.camPitch + my * sens * 0.9, -0.6, 1.2);
-    this.aimBlend = damp(this.aimBlend, aiming ? 1 : 0, 12, dt || 0.016);
-    let target, dist, height, side = 0;
-    if (pl.vehicle) {
-      const car = pl.vehicle, p = car.position, f = car.forward(new THREE.Vector3());
-      // chase cam: swing behind the car unless the player looked around recently
-      const v = car.body.linvel();
-      const sp = Math.hypot(v.x, v.z);
-      const behind = sp > 3 && car.speed < -1 ? Math.atan2(-f.x, -f.z) : Math.atan2(f.x, f.z);
-      if (this.time - this.lastMouse > 1.6 && !this.input.mouseDown) {
-        this.camYaw += angleDiff(this.camYaw, behind) * Math.min(1, dt * 3.2);
-        this.camPitch = damp(this.camPitch, 0.2, 2, dt);
-      }
-      target = p.clone().add(new THREE.Vector3(0, 1.4, 0));
-      dist = 7.2 + clamp(sp / 40, 0, 1) * 2; height = 1.1;
-      cam.fov = damp(cam.fov, 65 + clamp(sp / 45, 0, 1) * 14, 3, dt);
-    } else {
-      const p = pl.dead ? new THREE.Vector3(pl.h.x, pl.h.y + 0.9, pl.h.z) : pl.position;
-      target = p.add(new THREE.Vector3(0, 0.75, 0));
-      // over-the-shoulder when aiming
-      dist = this.camDist * (1 - this.aimBlend) + 2.1 * this.aimBlend; height = 0.25 - 0.1 * this.aimBlend; side = 0.6 * this.aimBlend;
-      cam.fov = damp(cam.fov, 62 - 14 * this.aimBlend, 8, dt);
-    }
-    cam.updateProjectionMatrix();
-    const dir = new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(this.camPitch), -Math.sin(this.camPitch), Math.cos(this.camYaw) * Math.cos(this.camPitch)); // pitch > 0 looks down
-    const right = new THREE.Vector3(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
-    target.addScaledVector(right, side);
-    let want = target.clone().addScaledVector(dir, -dist).add(new THREE.Vector3(0, height, 0));
-    // keep the camera out of walls
-    const { R, world } = this.physics;
-    const to = want.clone().sub(target), len = to.length();
-    const hit = world.castRay(new R.Ray(target, to.clone().normalize()), len, true, undefined, SHOT_FILTER, undefined, pl.vehicle ? pl.vehicle.body : undefined);
-    if (hit && hit.timeOfImpact < len) want = target.clone().addScaledVector(to.normalize(), Math.max(0.6, hit.timeOfImpact - 0.3));
-    this.camPos.lerp(want, 1 - Math.exp(-(pl.vehicle ? 14 : 22) * dt));
-    cam.position.copy(this.camPos);
-    // look along the view direction (so the crosshair is the screen centre)
-    cam.lookAt(this.camPos.clone().addScaledVector(dir, 10));
-    if (this.fx.shake > 0) { const s = this.fx.shake * 0.04; cam.rotation.x += (Math.random() - 0.5) * s; cam.rotation.y += (Math.random() - 0.5) * s; }
+    const rig = this.rig;
+    rig.look(mx, my, this.time, this.player.aiming);
+    if (this.fx.shake > 0) { rig.shake = Math.max(rig.shake, this.fx.shake); this.fx.shake = 0; }
+    rig.update(dt || 0.016, this.time);
+    this.camYaw = rig.yaw;
   }
 
   updateSun() {
@@ -355,7 +332,7 @@ class Game {
       f.x = Math.round(f.x / s) * s; f.z = Math.round(f.z / s) * s;
     }
     sun.target.position.copy(f);
-    sun.position.copy(f).addScaledVector(this.sunDir, 200);
+    sun.position.copy(f).addScaledVector(this.sunDir, 300);
   }
 
   updateEngineSound() {
@@ -396,12 +373,13 @@ class Game {
   }
   render(dt) {
     for (const c of this.traffic.cars) c.sync();
-    this.humans.update();
     this.updateCamera(this.paused ? 0 : dt);
+    this.player.h.aimPitch = this.rig.pitch;
+    this.humans.update(this.paused ? 0 : dt, this.camera.position);
     Sound.setListener(this.camera.position);
     this.updateEngineSound();
     this.updateSun();
-    this.renderer.render(this.scene, this.camera);
+    this.post.render(this.scene, this.camera);
     this.hud.update(dt);
     this.input.endFrame();
   }

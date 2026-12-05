@@ -75,7 +75,7 @@ export class Peds {
         const gy = this.groundAt(h.x, h.z);
         if (h.y < gy) { h.y = gy; p.vel.y = Math.abs(p.vel.y) > 3 ? -p.vel.y * 0.3 : 0; p.vel.x *= 0.85; p.vel.z *= 0.85; }
         h.down = Math.min(1, h.down + dt * 4);
-        h.move = 0;
+        h.move = 0; h.speed = 0;
         continue;
       }
       // flee from fast cars nearby
@@ -86,10 +86,10 @@ export class Peds {
         if (cd < 3.2 && Math.abs(c.speed) > 3) this.checkHit(p, c);
       }
       if (p.dead) continue;
-      if (p.flee > 0) { p.flee -= dt; speed = 4.5; }
+      if (p.flee > 0) { p.flee -= dt; speed = 4.2; }
       p.s += p.dir * speed * dt;
       this.place(p, dt);
-      h.move = 1; h.run = p.flee > 0 ? 1 : 0;
+      h.move = 1; h.run = p.flee > 0 ? 1 : 0; h.speed = speed;
       h.phase += dt * speed * 1.55;
     }
   }

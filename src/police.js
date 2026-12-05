@@ -228,7 +228,7 @@ export class Police {
   updateCop(cop, dt) {
     const g = this.game, pl = g.player, h = cop.h;
     if (cop.dead) {
-      cop.downT += dt; h.down = Math.min(1, h.down + dt * 4); h.move = 0; h.aim = 0;
+      cop.downT += dt; h.down = Math.min(1, h.down + dt * 4); h.move = 0; h.aim = 0; h.speed = 0;
       cop.vel.y -= 15 * dt; h.x += cop.vel.x * dt; h.y += cop.vel.y * dt; h.z += cop.vel.z * dt;
       const gy = g.peds.groundAt(h.x, h.z); if (h.y < gy) { h.y = gy; cop.vel.multiplyScalar(0.5); cop.vel.y = 0; }
       if (cop.downT > 30) this.removeCop(cop);
@@ -249,7 +249,7 @@ export class Police {
       const shootRange = this.stars >= 2 ? 22 : 0;
       if (this.stars <= 1 && !pl.vehicle) {
         // one star: run up and arrest
-        if (d > 1.4) { speed = 5.2; }
+        if (d > 1.4) { speed = 4.6; }
         else { cop.arrestT += dt; if (cop.arrestT > 1.0 && pl.speed < 3) { g.arrestPlayer(); } }
       } else if (canSee && d < shootRange) {
         // strafe while shooting
@@ -268,7 +268,7 @@ export class Police {
           const aimAt = tgt.clone().add(new THREE.Vector3((Math.random() - 0.5) * err * 2, (pl.vehicle ? 0.9 : 0.6) + (Math.random() - 0.5) * err, (Math.random() - 0.5) * err * 2));
           fireWeapon(g, cop, w, origin, aimAt.sub(origin).normalize(), 1);
         }
-      } else if (d > 6) speed = 5.4;
+      } else if (d > 6) speed = 4.8;
       if (speed > 2) { mx = Math.sin(dir); mz = Math.cos(dir); }
     } else if (cop.leave) { speed = 1.6; face = h.yaw; mx = Math.sin(face); mz = Math.cos(face); }
     const len = Math.hypot(mx, mz) || 1;
@@ -281,7 +281,7 @@ export class Police {
     h.x = t.x + mv.x; h.y = t.y + mv.y - 0.87; h.z = t.z + mv.z;
     h.yaw += angleDiff(h.yaw, face) * Math.min(1, dt * 10);
     const sp = Math.hypot(mv.x, mv.z) / Math.max(dt, 1e-4);
-    h.move = clamp(sp / 3, 0, 1); h.run = clamp((sp - 2) / 5, 0, 1); h.phase += dt * sp * 1.55;
+    h.move = clamp(sp / 3, 0, 1); h.run = clamp((sp - 2) / 5, 0, 1); h.speed = sp;
     // run over by a car?
     for (const car of g.traffic.cars) {
       if (Math.abs(car.speed) < 4) continue;

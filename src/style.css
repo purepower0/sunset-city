@@ -49,4 +49,5 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d12; col
 .btn:hover { filter: brightness(1.1); }
 .panel { background: rgba(16,18,26,.92); border: 1px solid rgba(255,255,255,.1); border-radius: 14px; padding: 28px 34px; display: flex; flex-direction: column; gap: 16px; align-items: center; }
 .row { display: flex; gap: 12px; align-items: center; font-weight: 600; }
+input[type=range] { width: 160px; accent-color: #ff7a5b; }
 select { font: inherit; background: #1d2130; color: #fff; border: 1px solid #3a4058; border-radius: 6px; padding: 6px 10px; }

@@ -50,6 +50,9 @@
   <div class="panel">
     <div class="title small">Paused</div>
     <label class="row">Graphics quality <select id="quality"></select></label>
+    <label class="row">Mouse sensitivity <input id="sens" type="range" min="0.3" max="2.5" step="0.05"> <span id="sens-v"></span></label>
+    <label class="row">Field of view <input id="fov" type="range" min="55" max="85" step="1"> <span id="fov-v"></span></label>
+    <label class="row"><input id="invy" type="checkbox"> Invert mouse Y</label>
     <div class="sub" id="q-note">Low is for integrated graphics / older laptops. High adds sharper shadows and denser traffic.</div>
     <button id="resume" class="btn">Resume</button>
   </div>
