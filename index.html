@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunset City</title>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <canvas id="minimap" width="200" height="200"></canvas>
+  <div id="area"></div>
+  <div id="speed"></div>
+  <div id="hint"></div>
+  <div id="fps"></div>
+  <div id="toast"></div>
+</div>
+
+<div id="loading" class="screen">
+  <div class="title">SUNSET CITY</div>
+  <div class="bar"><div id="load-bar"></div></div>
+  <div id="load-text" class="sub">Loading the city…</div>
+</div>
+
+<div id="start" class="screen hidden">
+  <div class="title">SUNSET CITY</div>
+  <div class="sub">Early build · Phase 1: city, walking, driving, traffic</div>
+  <table class="keys">
+    <tr><td>W A S D</td><td>Walk / drive</td></tr>
+    <tr><td>Mouse</td><td>Look around</td></tr>
+    <tr><td>Shift</td><td>Sprint</td></tr>
+    <tr><td>Space</td><td>Jump / handbrake</td></tr>
+    <tr><td>F</td><td>Enter / exit vehicle</td></tr>
+    <tr><td>Esc</td><td>Menu &amp; graphics settings</td></tr>
+  </table>
+  <button id="start-btn" class="btn">Play</button>
+</div>
+
+<div id="menu" class="screen hidden">
+  <div class="panel">
+    <div class="title small">Paused</div>
+    <label class="row">Graphics quality <select id="quality"></select></label>
+    <div class="sub" id="q-note">Low is for integrated graphics / older laptops. High adds sharper shadows and denser traffic.</div>
+    <button id="resume" class="btn">Resume</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
