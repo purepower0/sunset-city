@@ -73,16 +73,16 @@ class Game {
     this.input = new Input(canvas);
     this.hud = new Hud(this);
 
-    // start on a midtown sidewalk with a car parked at the curb
-    const bx = 4, bz = 6;
-    this.spawnPoint = new THREE.Vector3(bx * P + RW + 2, 1.2, bz * P + 30);
+    // start on a sunny midtown sidewalk (clear of the towers' shade) with a car parked at the curb
+    const bx = 4, bz = 7;
+    this.spawnPoint = new THREE.Vector3(bx * P + 43, 1.2, bz * P + RW + 2);
     this.player = new Player(this, this.spawnPoint.x, this.spawnPoint.z);
     this.player.yaw = -Math.PI / 2;
     this.traffic = new Traffic(this);
     this.peds = new Peds(this);
     this.police = new Police(this);
     this.pickups = new Pickups(this);
-    const parked = new Vehicle(this, bx * P + PARK, 0.9, bz * P + 36, Math.PI / 2, 0x7a1414);
+    const parked = new Vehicle(this, bx * P + 35, 0.9, bz * P + PARK, 0, 0x7a1414);
     this.traffic.add(parked);
     this.camYaw = -Math.PI / 2 - 0.5; this.camPitch = 0.2; this.camDist = 4.6; this.lastMouse = 0; this.aimBlend = 0;
     this.rig = new CameraRig(this);
@@ -395,13 +395,13 @@ class Game {
     // glide between physics ticks so motion is smooth at any refresh rate
     const a = clamp(this.acc * 60, 0, 1), pl = this.player, h = pl.h;
     if (pl.b && !pl.vehicle) { h.x = pl.a.x + (pl.b.x - pl.a.x) * a; h.y = pl.a.y + (pl.b.y - pl.a.y) * a; h.z = pl.a.z + (pl.b.z - pl.a.z) * a; h.yaw = pl.a.yaw + angleDiff(pl.a.yaw, pl.b.yaw) * a; }
-    const cam = this.camera.position, blobs = this.quality.liveShadows ? null : this.blobs;
+    const cam = this.camera.position, blobs = this.blobs, bs = this.quality.liveShadows ? .7 : 1; // soft contact shadow, also where the sun doesn't reach
     this.wheels.begin(); this.blobs.begin();
     for (const c of this.traffic.cars) c.sync(a, this.wheels, blobs, cam);
     this.updateCamera(this.paused ? 0 : dt);
     h.aimPitch = this.rig.pitch;
     this.humans.update(this.paused ? 0 : dt, cam);
-    if (blobs) for (const p of this.humans.list) if (p.visible && Math.hypot(p.x - cam.x, p.z - cam.z) < 50) blobs.add(p.x, p.y + .03, p.z, 0, p.down > .5 ? 1.5 : .85, p.down > .5 ? 1.5 : .85);
+    for (const p of this.humans.list) if (p.visible && Math.hypot(p.x - cam.x, p.z - cam.z) < 50) { const w = (p.down > .5 ? 1.5 : .85) * bs; blobs.add(p.x, p.y + .03, p.z, 0, w, w); }
     this.wheels.end(); this.blobs.end();
     Sound.setListener(this.camera.position);
     this.updateEngineSound();
