@@ -1,24 +1,17 @@
 # Credits
 
-## Textures and sky (CC0, from Poly Haven, https://polyhaven.com)
-CC0 means public domain: free for any use, no attribution required. Credited anyway.
-- Asphalt 02 (Rob Tuytel)
-- Concrete Pavement
-- White Stucco
-- Concrete Tile Facade
-- Rectangular Facade Tiles
-- Leafy Grass
-- Clay Roof Tiles
-- Coast Sand 01
-- Palm Tree Bark
-- Qwantani Late Afternoon (Pure Sky) HDRI
-- Street props: fire hydrant, metal trash can, painted wooden bench, exterior AC unit, utility boxes, concrete road barrier, planter box, modular street seating, trash bag, cardboard box, picnic table, outdoor table set, potted plant (reduced for games in Blender)
+Everything here is CC0 (public domain) or original. CC0 needs no attribution; credited anyway.
 
-## Models
-- Cars (sedan, hatchback, SUV, pickup, coupe): original models made for this game in Blender.
-- People: Universal Animation Library by Quaternius (CC0), recoloured and slimmed in Blender.
+## People
+- Bodies, hair and faces: Universal Base Characters by Quaternius (CC0)
+- Animations: Universal Animation Library by Quaternius (CC0)
+- Clothes and police uniform: made for this game in Blender
+
+## Street props (CC0, Poly Haven, reduced for games in Blender)
+Fire hydrant, metal trash can, painted wooden bench, exterior AC unit, utility boxes, planter box, modular street seating, trash bag, cardboard box, picnic table, outdoor table set, potted plant
+
+## Made for this game
+Cars (modeled in Blender), and the sky, buildings, shop signs, trees, roads and sounds (generated in code)
 
 ## Libraries
-- three.js (MIT)
-- Rapier physics (Apache-2.0)
-- Vite (MIT)
+three.js (MIT), Rapier physics (Apache-2.0), Vite (MIT)

@@ -9,7 +9,7 @@ Goal: a grounded, good-looking open-world crime game that runs in a browser on m
 | Physics | Rapier (`@dimforge/rapier3d-compat`) | Fast WASM physics with a built-in ray-cast vehicle controller and a kinematic character controller. |
 | Build | Vite | Minified, tree-shaken bundle. GitHub Actions builds and deploys to Pages on every push to `main`. |
 | Models | Blender (via the Blender connector) → glTF `.glb` | Original models, exported compact. |
-| Textures / sky | Poly Haven (CC0) | Photographed PBR materials and HDRI skies, free for any use, no attribution required. |
+| Textures / sky | Generated in code | Tiny download and cheap to draw on integrated graphics. |
 
 ## Looking good on weak hardware
 **Lighting**

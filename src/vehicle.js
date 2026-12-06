@@ -4,6 +4,7 @@ import { clamp, lerp } from './util.js';
 import { Sound } from './audio.js';
 import { explode } from './combat.js';
 import { CAR_GROUPS, WHEEL_FILTER } from './physics.js';
+import { carGeo, carMaterial } from './carmesh.js';
 
 // Vehicle types (models made in Blender to match): size, wheels, mass and power
 export const TYPES = {
@@ -41,38 +42,20 @@ export class Vehicle {
 
     // ---- visuals
     this.obj = new THREE.Group();
-    const src = assets.models[this.type] || assets.models.sedan;
-    const bodySrc = src.getObjectByName('car_body') || src.children.find((o) => !/^wheel/i.test(o.name));
-    const body = bodySrc.clone(true);
-    const mats = [];
-    body.traverse((o) => {
-      if (!o.isMesh) return;
-      // paint is per-car; everything else can stay shared
-      if (o.material.name === 'car_paint') { o.material = o.material.clone(); this.paint = o.material; }
-      mats.push(o.material);
-      o.castShadow = true; o.receiveShadow = true;
-    });
-    if (this.paint) { this.paint.color.setHex(color ?? PAINTS[Math.floor(Math.random() * PAINTS.length)]); this.paint.envMapIntensity = 1.2; this.paint.roughness = 0.25; this.paint.metalness = 0.55; }
-    this.lightsMats = mats.filter((m) => m.name === 'car_headlight' || m.name === 'car_taillight');
-    this.obj.add(body);
-    const wheelSrc = src.getObjectByName('wheel') || src.children.find((o) => /^wheel/i.test(o.name));
-    this.wheels = this.wheelPos.map(([wx, wz], i) => {
-      const pivot = new THREE.Group();
-      const w = wheelSrc.clone(true);
-      if (wz > 0) w.rotation.y = Math.PI; // the model's rim faces -Z: flip the right-hand wheels so both face outward
-      w.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      pivot.add(w);
-      pivot.position.set(wx, T.R, wz);
-      this.obj.add(pivot);
-      return { pivot, mesh: w, spin: 0 };
-    });
+    const geo = carGeo(this.type);
+    this.mat = carMaterial(color ?? PAINTS[Math.floor(Math.random() * PAINTS.length)], this.police);
+    this.mesh = new THREE.Mesh(geo.body, this.mat);
+    this.mesh.castShadow = game.quality.liveShadows; this.mesh.receiveShadow = true;
+    this.geo = geo;
+    this.obj.add(this.mesh);
+    this.wheelState = this.wheelPos.map(() => ({ y: T.R, spin: 0 }));
     if (this.police) this.addPoliceKit();
     game.scene.add(this.obj);
 
     // ---- physics: chassis + ray-cast wheels
     const rb = R.RigidBodyDesc.dynamic().setTranslation(x, y, z)
       .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw))
-      .setLinearDamping(0.05).setAngularDamping(0.8).setCcdEnabled(true);
+      .setLinearDamping(0.05).setAngularDamping(0.8);
     this.body = world.createRigidBody(rb);
     const hy = (T.zt - T.zb) / 2;
     world.createCollider(R.ColliderDesc.cuboid(T.L / 2 - 0.08, hy, T.W / 2 - 0.04).setTranslation(0, T.zb + hy, 0)
@@ -107,6 +90,7 @@ export class Vehicle {
   control(dt) {
     const vc = this.vc, body = this.body;
     const v = this.speed, av = Math.abs(v);
+    this.mat.userData.u.uBrake.value = this.driver && (this.throttle < 0 && v > 1 || this.handbrake) ? 1 : 0;
     // steering: less lock at speed, rate-limited so taps don't jerk the car, quicker to re-centre
     const maxSteer = lerp(0.6, 0.12, clamp(av / 40, 0, 1));
     const want = this.steerInput * maxSteer;
@@ -138,16 +122,17 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) if (vc.wheelIsInContact(i)) ground++;
     this.grounded = ground;
     // forces are persistent in Rapier: clear last step's before adding new ones
-    body.resetForces(true); body.resetTorques(true);
+    const wake = !!this.driver;
+    body.resetForces(wake); body.resetTorques(wake);
     const r = body.rotation(); _q.set(r.x, r.y, r.z, r.w);
     const up = _u.set(0, 1, 0).applyQuaternion(_q);
     const av3 = body.angvel();
     if (ground >= 2) {
       // downforce for grip at speed
-      body.addForce({ x: 0, y: -Math.min(av * av * 1.6, 9000), z: 0 }, true);
+      body.addForce({ x: 0, y: -Math.min(av * av * 1.6, 9000), z: 0 }, wake);
       // anti-roll / anti-pitch: resist tipping like real anti-roll bars (yaw untouched)
       const tilt = _w.crossVectors(up, _y);
-      body.addTorque({ x: tilt.x * 9000 - av3.x * 1800, y: 0, z: tilt.z * 9000 - av3.z * 1800 }, true);
+      body.addTorque({ x: tilt.x * 9000 - av3.x * 1800, y: 0, z: tilt.z * 9000 - av3.z * 1800 }, wake);
     } else {
       // airborne: gently level out so jumps land on the wheels more often
       const tilt = _w.crossVectors(up, _y);
@@ -155,21 +140,30 @@ export class Vehicle {
     }
   }
 
-  prePhysics(dt) { this.control(dt); this.vc.updateVehicle(dt, undefined, WHEEL_FILTER); }
+  prePhysics(dt) {
+    if (!this.driver && this.body.isSleeping()) return; // parked cars cost nothing until touched
+    this.control(dt); this.vc.updateVehicle(dt, undefined, WHEEL_FILTER); }
 
-  sync() {
+  // remember the pose before and after each physics tick so drawing can glide between them
+  snapshot() {
     const t = this.body.translation(), r = this.body.rotation();
-    this.obj.position.set(t.x, t.y, t.z);
-    this.obj.quaternion.set(r.x, r.y, r.z, r.w);
-    const vc = this.vc;
-    for (let i = 0; i < 4; i++) {
-      const w = this.wheels[i];
+    if (!this.pB) { this.pA = new THREE.Vector3(t.x, t.y, t.z); this.pB = this.pA.clone(); this.qA = new THREE.Quaternion(r.x, r.y, r.z, r.w); this.qB = this.qA.clone(); return; }
+    this.pA.copy(this.pB); this.qA.copy(this.qB); this.pB.set(t.x, t.y, t.z); this.qB.set(r.x, r.y, r.z, r.w);
+  }
+  sync(alpha, wheels, blobs, cam) {
+    if (!this.pB) this.snapshot();
+    const o = this.obj;
+    if (this.pA.distanceToSquared(this.pB) > 25) this.pA.copy(this.pB);
+    o.position.lerpVectors(this.pA, this.pB, alpha); o.quaternion.slerpQuaternions(this.qA, this.qB, alpha);
+    const d = cam ? Math.hypot(o.position.x - cam.x, o.position.z - cam.z) : 0;
+    const g = d > 38 ? this.geo.lod : this.geo.body; if (this.mesh.geometry !== g) this.mesh.geometry = g;
+    o.updateMatrix();
+    const vc = this.vc, T = this.spec;
+    if (d < 110) for (let i = 0; i < 4; i++) {
       const len = vc.wheelSuspensionLength(i) ?? REST;
-      w.pivot.position.y = this.connY - len;
-      w.pivot.rotation.y = i < 2 ? this.steer : 0;
-      const rot = vc.wheelRotation(i) ?? 0;
-      w.mesh.rotation.z = this.wheelPos[i][1] > 0 ? rot : -rot; // right wheels are mirrored
+      wheels.add(o.matrix, this.wheelPos[i][0], this.connY - len, this.wheelPos[i][1], i < 2 ? this.steer : 0, vc.wheelRotation(i) ?? 0, T.R, T.tw);
     }
+    if (blobs && d < 90 && this.grounded > 1) blobs.add(o.position.x, o.position.y + 0.05, o.position.z, this.yaw(), T.L * 1.22, T.W * 1.5);
   }
 
   isUpsideDown() { const r = this.body.rotation(); return new THREE.Vector3(0, 1, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w)).y < 0.2; }
@@ -182,15 +176,9 @@ export class Vehicle {
     this.lbBlue = new THREE.MeshStandardMaterial({ color: 0x000a40, emissive: 0x1040ff, emissiveIntensity: 0 });
     const red = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.5), this.lbRed); red.position.set(0, 0.08, -0.32);
     const blue = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.5), this.lbBlue); blue.position.set(0, 0.08, 0.32);
-    bar.add(base, red, blue); bar.position.set(-0.35, 1.5, 0);
+    bar.add(base, red, blue); bar.position.set(-0.35, 1.47, 0);
     const push = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.35, 1.3), new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.5, metalness: 0.4 }));
     push.position.set(2.42, 0.5, 0);
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0xe9e9e9, roughness: 0.3, metalness: 0.3 });
-    for (const sz of [-0.935, 0.935]) {
-      const door = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.38), doorMat);
-      door.position.set(-0.2, 0.68, sz); door.rotation.y = sz > 0 ? 0 : Math.PI;
-      this.obj.add(door);
-    }
     this.obj.add(bar, push);
   }
 
@@ -236,8 +224,7 @@ export class Vehicle {
 
   blowUp() {
     this.dead = true; this.fireT = 0; this.health = 0;
-    if (this.paint) { this.paint.color.setHex(0x111111); this.paint.roughness = 0.9; this.paint.metalness = 0; }
-    this.obj.traverse((o) => { if (o.isMesh && o.material && o.material.name !== 'car_paint' && !o.material.userData?.charred) { o.material = o.material.clone(); o.material.color?.multiplyScalar(0.25); o.material.emissiveIntensity = 0; o.material.userData = { charred: true }; } });
+    this.mat.userData.u.uChar.value = 1;
     this.siren = false;
     explode(this.game, this.position.clone(), 6, this.lastAttacker);
     this.body.applyImpulse({ x: 0, y: 9000, z: 0 }, true);
@@ -250,6 +237,6 @@ export class Vehicle {
     const { world } = this.game.physics;
     world.removeVehicleController(this.vc);
     world.removeRigidBody(this.body);
-    this.game.scene.remove(this.obj);
+    this.game.scene.remove(this.obj); this.mat.dispose();
   }
 }

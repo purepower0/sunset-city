@@ -17,6 +17,8 @@ import { WEAPONS, ORDER, fireWeapon } from './weapons.js';
 import { castShot } from './combat.js';
 import { CameraRig } from './camera.js';
 import { PostFX } from './postfx.js';
+import { HORIZON, SUN_DIR } from './sky.js';
+import { WheelBatch, Blobs } from './carmesh.js';
 import { loadQuality, saveQuality, PRESETS } from './quality.js';
 import { clamp, damp, angleDiff, store } from './util.js';
 
@@ -31,11 +33,12 @@ class Game {
     const q = this.quality;
     const canvas = $('#game');
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q.aa, powerPreference: 'high-performance', stencil: false });
-    r.setPixelRatio(Math.min(devicePixelRatio, q.maxDpr) * q.scale);
+    this.resScale = 1; this.basePR = Math.min(devicePixelRatio, q.maxDpr);
+    r.setPixelRatio(this.basePR);
     r.setSize(innerWidth, innerHeight);
-    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.95;
+    r.toneMapping = THREE.NeutralToneMapping; r.toneMappingExposure = 1.0;
     r.outputColorSpace = THREE.SRGBColorSpace;
-    r.shadowMap.enabled = q.shadows; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.enabled = q.shadows; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = q.liveShadows;
     addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); });
 
     this.scene = new THREE.Scene();
@@ -45,30 +48,28 @@ class Game {
     this.physics = await createPhysics();
     await loadAll(r, q, (f) => { bar.style.width = Math.round(f * 100) + '%'; });
 
-    // lighting: HDRI sky for ambient light + reflections, one shadow-casting sun
-    this.scene.environment = assets.env;
-    this.scene.environmentIntensity = 0.75;
+    // clear California afternoon: one sun, sky-coloured ambient light, and haze that matches the horizon
+    this.scene.environment = assets.env; this.scene.environmentIntensity = 0.55;
+    this.hemi = new THREE.HemisphereLight(0xdfe8f5, 0xa39782, 1.25); this.scene.add(this.hemi);
     this.scene.background = assets.sky;
-    this.scene.backgroundIntensity = 1.0;
-    this.scene.fog = new THREE.FogExp2(0xcfc6b8, 1.2 / q.far); // warm afternoon haze, ~75% at the draw distance
-    const sun = this.sun = new THREE.DirectionalLight(0xffd6a0, 3.4);
-    // aim the sun where it actually is in the sky photo (kept above ~22 degrees so streets aren't all in shade)
-    this.sunDir = assets.sunDir.clone();
-    if (this.sunDir.y < 0.38) { this.sunDir.y = 0.38; this.sunDir.normalize(); }
-    this.hemi = new THREE.HemisphereLight(0xbfd4ff, 0x8a7a66, 0.25); this.scene.add(this.hemi);
+    this.scene.fog = new THREE.FogExp2(HORIZON, 1.35 / q.far);
+    const sun = this.sun = new THREE.DirectionalLight(0xfff0d8, 2.7);
+    this.sunDir = SUN_DIR.clone();
     sun.castShadow = q.shadows;
     if (q.shadows) {
       sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
-      const s = q.shadowSize >= 4096 ? 90 : 70;
-      Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 600 });
-      sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.05; sun.shadow.radius = 2;
+      const s = this.shadowHalf = q.liveShadows ? 75 : 105;
+      Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 700 });
+      sun.shadow.bias = -0.0004; sun.shadow.normalBias = q.liveShadows ? 0.025 : 0.08;
     }
     this.scene.add(sun, sun.target);
 
     this.post = new PostFX(r, this.scene, this.camera, q);
     this.city = new City(this.scene, this.physics, q);
-    this.humans = new HumanRenderer(this.scene);
-    this.fx = new Fx(this.scene);
+    this.humans = new HumanRenderer(this.scene, q);
+    this.wheels = new WheelBatch(this.scene, q.liveShadows);
+    this.blobs = new Blobs(this.scene);
+    this.fx = new Fx(this.scene, q.liveShadows);
     this.input = new Input(canvas);
     this.hud = new Hud(this);
 
@@ -294,10 +295,14 @@ class Game {
       pl.teleport(t.x, -50, t.z);
       if (t.y < -2) { this.enterExit(); this.killPlayer('drowned'); }
     }
+    const h = pl.h; pl.a = pl.b || { x: h.x, y: h.y, z: h.z, yaw: h.yaw };
+    if (pl.b) { h.x = pl.b.x; h.y = pl.b.y; h.z = pl.b.z; }
     pl.update(dt, inp, this.camYaw);
+    pl.b = { x: h.x, y: h.y, z: h.z, yaw: h.yaw };
+    if (Math.hypot(pl.a.x - pl.b.x, pl.a.z - pl.b.z) > 3) pl.a = pl.b;
     for (const c of this.traffic.cars) c.prePhysics(dt);
     this.physics.world.step();
-    for (const c of this.traffic.cars) c.postPhysics();
+    for (const c of this.traffic.cars) { c.postPhysics(); c.snapshot(); }
     // cars hitting the player on foot
     if (!pl.vehicle && !pl.dead) {
       const pp = pl.position;
@@ -324,15 +329,30 @@ class Game {
   }
 
   updateSun() {
-    // shadow camera follows the focus point, snapped to texels to avoid shimmering
-    const f = this.focusPosition();
-    const sun = this.sun;
-    if (this.quality.shadows) {
-      const s = sun.shadow.camera.right * 2 / this.quality.shadowSize;
-      f.x = Math.round(f.x / s) * s; f.z = Math.round(f.z / s) * s;
+    const f = this.focusPosition(), sun = this.sun, q = this.quality;
+    if (!q.shadows) return;
+    if (!q.liveShadows) {
+      // cached city shadows: aim ahead of where we're looking, refresh only after moving a while
+      const fw = this.rig.forward(new THREE.Vector3()).setY(0).normalize();
+      f.addScaledVector(fw, 45);
+      if (this.shadowAt && this.shadowAt.distanceTo(f) < 26) return;
+      this.shadowAt = f.clone(); this.renderer.shadowMap.needsUpdate = true;
     }
-    sun.target.position.copy(f);
-    sun.position.copy(f).addScaledVector(this.sunDir, 300);
+    const s = this.shadowHalf * 2 / q.shadowSize;
+    f.x = Math.round(f.x / s) * s; f.z = Math.round(f.z / s) * s; f.y = 0;
+    sun.target.position.copy(f); sun.position.copy(f).addScaledVector(this.sunDir, 350);
+  }
+  // hold a smooth frame rate by nudging the render resolution
+  adaptResolution(dt) {
+    this.rtT = (this.rtT || 0) + dt; this.rtN = (this.rtN || 0) + 1;
+    if (this.rtT < 1) return;
+    const fps = this.rtN / this.rtT; this.rtT = 0; this.rtN = 0;
+    if (document.hidden || !this.running || this.time < 5) return; // ignore loading hiccups
+    let k = this.resScale;
+    if (fps < 45) k = Math.max(this.quality.minScale, k - (fps < 30 ? .15 : .07));
+    else if (fps > 57) { this.good = (this.good || 0) + 1; if (this.good > 1) { k = Math.min(1, k + .06); this.good = 0; } } else this.good = 0;
+    if (fps < 57) this.good = 0;
+    if (Math.abs(k - this.resScale) > .01) { this.resScale = k; this.renderer.setPixelRatio(this.basePR * k); this.post.resize(); }
   }
 
   updateEngineSound() {
@@ -349,7 +369,7 @@ class Game {
   frame(t) {
     requestAnimationFrame((tt) => this.frame(tt));
     const dt = Math.min(0.1, (t - this.last) / 1000); this.last = t;
-    this.frames++; this.fpsT += dt;
+    this.frames++; this.fpsT += dt; this.adaptResolution((t - (this.lastRaw || t)) / 1000); this.lastRaw = t;
     if (this.fpsT > 0.5) { this.fps = Math.round(this.frames / this.fpsT); this.frames = 0; this.fpsT = 0; }
     if (this.running && !this.paused) this.tick(dt);
     this.render(dt);
@@ -372,10 +392,17 @@ class Game {
     if (this.respawnT > 0) { this.respawnT -= dt; if (this.respawnT <= 0) this.respawn(); }
   }
   render(dt) {
-    for (const c of this.traffic.cars) c.sync();
+    // glide between physics ticks so motion is smooth at any refresh rate
+    const a = clamp(this.acc * 60, 0, 1), pl = this.player, h = pl.h;
+    if (pl.b && !pl.vehicle) { h.x = pl.a.x + (pl.b.x - pl.a.x) * a; h.y = pl.a.y + (pl.b.y - pl.a.y) * a; h.z = pl.a.z + (pl.b.z - pl.a.z) * a; h.yaw = pl.a.yaw + angleDiff(pl.a.yaw, pl.b.yaw) * a; }
+    const cam = this.camera.position, blobs = this.quality.liveShadows ? null : this.blobs;
+    this.wheels.begin(); this.blobs.begin();
+    for (const c of this.traffic.cars) c.sync(a, this.wheels, blobs, cam);
     this.updateCamera(this.paused ? 0 : dt);
-    this.player.h.aimPitch = this.rig.pitch;
-    this.humans.update(this.paused ? 0 : dt, this.camera.position);
+    h.aimPitch = this.rig.pitch;
+    this.humans.update(this.paused ? 0 : dt, cam);
+    if (blobs) for (const p of this.humans.list) if (p.visible && Math.hypot(p.x - cam.x, p.z - cam.z) < 50) blobs.add(p.x, p.y + .03, p.z, 0, p.down > .5 ? 1.5 : .85, p.down > .5 ? 1.5 : .85);
+    this.wheels.end(); this.blobs.end();
     Sound.setListener(this.camera.position);
     this.updateEngineSound();
     this.updateSun();

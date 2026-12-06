@@ -69,7 +69,7 @@ class Pool {
 }
 
 export class Fx {
-  constructor(scene) {
+  constructor(scene, light = true) {
     this.scene = scene;
     this.glow = new Pool(scene, 1500, true);
     this.smoke = new Pool(scene, 1500, false);
@@ -81,7 +81,7 @@ export class Fx {
     const lines = new THREE.LineSegments(this.tracerGeo, new THREE.LineBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.6 }));
     lines.frustumCulled = false; scene.add(lines);
     // one shared flash light, moved to the latest muzzle flash / explosion
-    this.light = new THREE.PointLight(0xffb060, 0, 18, 2); scene.add(this.light);
+    this.light = new THREE.PointLight(0xffb060, 0, 18, 2); if (light) scene.add(this.light); // a light costs every pixel: High only
     this.lightT = 0;
     this.shake = 0;
   }
@@ -111,7 +111,7 @@ export class Fx {
       const a = Math.random() * Math.PI * 2, e = Math.random() * Math.PI / 2, s = (4 + Math.random() * 12) * r / 6;
       this.glow.add(p.x, p.y + 0.5, p.z, Math.cos(a) * Math.cos(e) * s, Math.sin(e) * s, Math.sin(a) * Math.cos(e) * s, 1.4 + Math.random(), 1, 0.6, 0.2, 1, 0.6 + Math.random() * 0.5, -1, 2, [0.5, 0.1, 0.02]);
     }
-    for (let i = 0; i < 40; i++) this.smoke.add(p.x + (Math.random() - 0.5) * r, p.y + Math.random() * 2, p.z + (Math.random() - 0.5) * r, (Math.random() - 0.5) * 6, 3 + Math.random() * 5, (Math.random() - 0.5) * 6, 2, 0.1, 0.09, 0.09, 0.7, 3 + Math.random() * 2, 2.5);
+    for (let i = 0; i < 40; i++) this.smoke.add(p.x + (Math.random() - 0.5) * r, p.y + Math.random() * 2, p.z + (Math.random() - 0.5) * r, (Math.random() - 0.5) * 6, 3 + Math.random() * 5, (Math.random() - 0.5) * 6, 2, 0.025, 0.022, 0.02, 0.75, 3 + Math.random() * 2, 2.5);
     for (let i = 0; i < 25; i++) this.glow.add(p.x, p.y + 0.5, p.z, (Math.random() - 0.5) * 30, Math.random() * 20, (Math.random() - 0.5) * 30, 0.12, 1, 0.8, 0.4, 1, 1.2, 0, 15);
     this.flash(p, 60, 0.35);
     this.shake = Math.max(this.shake, 1);

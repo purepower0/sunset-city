@@ -2,7 +2,7 @@
 
 An open-world crime game set in an original sunny West Coast city. It runs in the browser, so there's nothing to install.
 
-**Status:** early build, phase 2 (weapons, wanted levels, police chases, helicopter, explosions). See [docs/TECH.md](docs/TECH.md) for the plan.
+**Status:** early build, phase 2 complete (city, driving, weapons, police chases) with a full visual overhaul. See [docs/TECH.md](docs/TECH.md) for the plan.
 
 ## Controls
 | Key | Action |

@@ -2,211 +2,207 @@ import * as THREE from 'three';
 import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
 import { assets } from './assets.js';
 
-// Animated people. Each human is a skinned clone of person.glb (CC0 Quaternius mannequin + animations)
-// with per-person outfit colours. Gameplay code only sets a pose description on `h`
-// (position, yaw, speed, aim, down, weapon...) and this renderer picks and blends animations.
+// Animated people: CC0 Quaternius bodies and animations, dressed in Blender. Each person is one draw call.
+// Gameplay code only fills in a pose (position, yaw, speed, aim, down, weapon...); this picks and blends animations.
+const SKIN = [0xffffff, 0xf3dcc8, 0xe0bfa2, 0xc89d7c, 0xa37a5c, 0x7d5a44, 0x5f4434];
+const SHIRT = [0xe9e6df, 0x23303f, 0x7d8f9c, 0x9a3434, 0x35614f, 0xc9a66b, 0x3f5288, 0x191a1c, 0x9b9b98, 0x75598f, 0xd2703f, 0x66803f, 0xd9cdb4, 0xa84658, 0x4c8aa8];
+const PANTS = [0x2b3a58, 0x3a4a66, 0x22252b, 0x8a7a5e, 0x1b1c20, 0x55617a, 0x5d5347, 0x9b9484];
+const SHOES = [0x161616, 0xdedad2, 0x4b3324, 0x2b2b2e, 0x8b2b2b];
+const HAIR = [0x1b1410, 0x3a2515, 0x5b3d22, 0x0d0c0c, 0x8d6f45, 0x2b2421, 0xb08a52, 0x6b6560];
+const LOOKS = ['m_tee', 'm_hood', 'm_shirt', 'm_shorts', 'f_tee', 'f_jacket', 'f_shorts'];
+const LOCO = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'];
+const ARM = /^(clavicle|upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)/;
 
-const SKIN = [0xf1c7a5, 0xe0ac86, 0xc68863, 0x9c6644, 0x6b4430, 0x4a2f22, 0xd9a47e];
-const SHIRT = [0xf2f2f2, 0x1f2833, 0x6b7f8f, 0x8c2f2f, 0x2f5d50, 0xc9a66b, 0x384a7a, 0x111111, 0xa8a8a8, 0x7a5c99, 0xd96c3f, 0x5e7a3a, 0xe0d6c2, 0x9b3d4e];
-const PANTS = [0x23293a, 0x3b3f45, 0x1a1a1a, 0x6e6252, 0x2c3e5c, 0x8a8170, 0x4a4f3a, 0x5b4636, 0x1f2d4a];
-const SHOES = [0x111111, 0xe8e8e8, 0x5a3b26, 0x2b2b2b, 0x7a7a7a];
-const HAIR = [0x1b1410, 0x3a2515, 0x6b4a2b, 0x0d0d0d, 0x9c8a6e, 0x2b2b2b, 0xb08a52, 0x5a3a28];
+const _q = new THREE.Quaternion(), _p = new THREE.Quaternion(), _d = new THREE.Quaternion(), _x = new THREE.Vector3(1, 0, 0);
+let S = null;
 
-// clip natural speeds (m/s) so feet don't slide
-const LOCO = [
-  { clip: 'Idle_Loop', speed: 0 },
-  { clip: 'Walk_Loop', speed: 1.35 },
-  { clip: 'Jog_Fwd_Loop', speed: 3.6 },
-  { clip: 'Sprint_Loop', speed: 6.2 },
-];
-const UPPER = /shoulder|upper_arm|forearm|hand|f_|thumb/; // arm chain only: spine stays with the locomotion
-
-let shared = null;
-const _right = new THREE.Vector3(), _pq = new THREE.Quaternion(), _dq = new THREE.Quaternion(), _tq = new THREE.Quaternion();
 function setup() {
-  if (shared) return shared;
-  const src = assets.models.person;
-  const clips = {};
-  for (const c of src.animations) clips[c.name] = c;
-  // sample static aim poses (local bone rotations) from the pistol aim clips
-  const pose = (name) => {
-    const out = {}; const c = clips[name]; if (!c) return out;
-    for (const tr of c.tracks) {
-      if (!tr.name.endsWith('.quaternion')) continue;
-      const bone = tr.name.split('.')[0];
-      if (!UPPER.test(bone)) continue;
-      const v = tr.values; const i = Math.floor((v.length / 4) / 2) * 4; // middle frame
-      out[bone] = new THREE.Quaternion(v[i], v[i + 1], v[i + 2], v[i + 3]);
+  if (S) return S;
+  const male = assets.models.people_m, female = assets.models.people_f;
+  const clips = { m: {}, f: {} };
+  const rest = (g) => { let v; g.scene.traverse((o) => { if (o.isBone && o.name === 'pelvis') v = o.position.clone(); }); return v; };
+  const rm = rest(male), rf = rest(female);
+  for (const c of male.animations) {
+    clips.m[c.name] = c;
+    const f = c.clone(); // same motion, re-based on the woman's hip height
+    for (const t of f.tracks) if (t.name === 'pelvis.position') {
+      t.values = t.values.slice();
+      for (let i = 0; i < t.values.length; i += 3) { t.values[i] = rf.x + (t.values[i] - rm.x) * .97; t.values[i + 1] = rf.y + (t.values[i + 1] - rm.y) * .97; t.values[i + 2] = rf.z + (t.values[i + 2] - rm.z) * .97; }
     }
-    return out;
-  };
-  shared = { clips, aim: { mid: pose('Pistol_Aim_Neutral'), up: pose('Pistol_Aim_Up'), down: pose('Pistol_Aim_Down') } };
-  return shared;
+    clips.f[c.name] = f;
+  }
+  // one template per look: skeleton + a single skinned mesh + its far-distance version
+  const looks = {};
+  for (const [sex, g] of [['m', male], ['f', female]]) {
+    const names = []; g.scene.traverse((o) => { if (o.isSkinnedMesh && !o.name.endsWith('_lod')) names.push(o.name); });
+    for (const n of names) {
+      const t = skeletonClone(g.scene), kill = []; let lod = null;
+      t.traverse((o) => { if (o.isSkinnedMesh) { if (o.name === n + '_lod') lod = o.geometry; if (o.name !== n) kill.push(o); } });
+      for (const o of kill) o.removeFromParent();
+      looks[n] = { scene: t, lod, sex };
+    }
+  }
+  // measure each gait's real ground speed from the planted foot, so feet don't slide
+  const probe = skeletonClone(looks.m_tee.scene), mx = new THREE.AnimationMixer(probe), B = {};
+  probe.traverse((o) => { if (o.isBone) B[o.name] = o; });
+  const at = (clip, t) => { mx.stopAllAction(); mx.clipAction(clips.m[clip]).reset().play(); mx.setTime(t); probe.updateMatrixWorld(true); };
+  const speeds = LOCO.map((c, i) => {
+    if (!i) return 0;
+    const dur = clips.m[c].duration, N = 48, pts = [];
+    for (let k = 0; k <= N; k++) { at(c, dur * k / N * .999); pts.push(B.ball_l.getWorldPosition(new THREE.Vector3())); }
+    const lo = Math.min(...pts.map((p) => p.y)); let sum = 0, n = 0;
+    for (let k = 0; k < N; k++) if (pts[k].y < lo + .025 && pts[k + 1].y < lo + .025) { sum += (pts[k].z - pts[k + 1].z) / (dur / N); n++; }
+    return Math.max([0, 1, 2.4, 4.5][i], Math.min([0, 2.2, 5, 9][i], n ? sum / n : [0, 1.4, 3.6, 6.2][i]));
+  });
+  // the aiming pose, plus how a gun must sit in the hand so it points exactly where you aim
+  at('Pistol_Aim_Neutral', .05);
+  const aim = {}; for (const n in B) if (ARM.test(n)) aim[n] = B[n].quaternion.clone();
+  const chest = B.spine_03.getWorldQuaternion(new THREE.Quaternion()), head = B.Head.getWorldQuaternion(new THREE.Quaternion());
+  const gunQ = B.hand_r.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const gunP = new THREE.Vector3(0, .035, .085).applyQuaternion(gunQ);
+  S = { clips, looks, speeds, aim, chest, head, gunQ, gunP };
+  return S;
 }
 
-function outfitMaterial(colors) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
-  const u = {
-    uSkin: { value: new THREE.Color(colors.skin) }, uShirt: { value: new THREE.Color(colors.shirt) },
-    uPants: { value: new THREE.Color(colors.pants) }, uShoes: { value: new THREE.Color(colors.shoes) }, uHair: { value: new THREE.Color(colors.hair) },
-  };
-  m.userData.u = u;
-  m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u);
-    sh.vertexShader = sh.vertexShader.replace('#include <color_pars_vertex>', 'varying vec4 vMask;')
-      .replace('#include <color_vertex>', 'vMask = color;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <color_pars_fragment>', 'varying vec4 vMask; uniform vec3 uSkin, uShirt, uPants, uShoes, uHair;')
+function outfitMaterial(c, sex, style) {
+  const m = new THREE.MeshStandardMaterial({ map: assets.skin[sex], vertexColors: true, roughness: .8, metalness: 0 });
+  const C = (h) => ({ value: new THREE.Color(h) });
+  const u = { uSkin: C(c.skin), uShirt: C(c.shirt), uPants: C(c.pants), uShoes: C(c.shoes), uHair: C(c.hair), uStyle: { value: style } };
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, u);
+    s.vertexShader = s.vertexShader.replace('#include <color_pars_vertex>', 'varying vec4 vMask; varying vec3 vB;').replace('#include <color_vertex>', 'vMask = color; vB = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <color_pars_fragment>', `varying vec4 vMask; varying vec3 vB; uniform vec3 uSkin,uShirt,uPants,uShoes,uHair; uniform float uStyle; float gR;
+      float hh(vec3 p){ p=fract(p*.3183099+.1); p*=17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+      float n3(vec3 x){ vec3 i=floor(x),f=fract(x); f=f*f*(3.-2.*f); return mix(mix(mix(hh(i),hh(i+vec3(1,0,0)),f.x),mix(hh(i+vec3(0,1,0)),hh(i+vec3(1,1,0)),f.x),f.y),mix(mix(hh(i+vec3(0,0,1)),hh(i+vec3(1,0,1)),f.x),mix(hh(i+vec3(0,1,1)),hh(i+vec3(1,1,1)),f.x),f.y),f.z); }`)
       .replace('#include <color_fragment>', `
-        vec3 col = uSkin;
-        col = mix(col, uShirt, vMask.r);
-        col = mix(col, uPants, vMask.g);
-        col = mix(col, uShoes, vMask.b);
-        col = mix(col, uHair, vMask.a);
-        diffuseColor.rgb *= col;`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.55, 0.9, max(max(vMask.r, vMask.g), vMask.a));`);
+        bool r=vMask.r>.5, g=vMask.g>.5, b=vMask.b>.5; gR=.62;
+        if(r&&!g&&!b){ vec3 k=uShirt;
+          if(uStyle>1.5&&uStyle<2.5) k=mix(k,vec3(.85),step(.35,sin(vB.y*95.))*.8);
+          else if(uStyle>2.5&&abs(vB.x)<.095&&vB.y>1.20&&vB.y<1.36&&vB.z>0.) k=mix(k,vec3(.9,.86,.78)-k*.5,.85);
+          diffuseColor.rgb=k*(.80+.30*n3(vB*vec3(16.,9.,16.))+.06*n3(vB*220.)); gR=.9; }
+        else if(g&&!r&&!b){ diffuseColor.rgb=uPants*(.72+.30*n3(vB*vec3(22.,10.,22.))+.30*n3(vB*240.)); gR=.92; }
+        else if(b&&!r&&!g){ diffuseColor.rgb=vB.y<.022?vec3(.62,.6,.56):uShoes*(.85+.3*n3(vB*40.)); gR=.6; }
+        else if(r&&g&&!b){ diffuseColor.rgb=uHair*(.55+.9*n3(vB*vec3(130.,26.,130.))); gR=.55; }
+        else if(r&&b&&!g){ diffuseColor.rgb=vec3(.75,.55,.12); gR=.3; }
+        else if(!(g&&b)) diffuseColor.rgb*=uSkin; else gR=.15;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;');
   };
-  m.customProgramCacheKey = () => 'outfit';
+  m.customProgramCacheKey = () => 'outfit2';
   return m;
 }
 
-function gunMesh(long) {
+const gunMat = new THREE.MeshStandardMaterial({ color: 0x202225, roughness: .38, metalness: .75 }), gripMat = new THREE.MeshStandardMaterial({ color: 0x2c241d, roughness: .8 });
+function gun(kind) {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.4, metalness: 0.7 });
-  if (long) {
-    g.add(box(0.06, 0.07, 0.55, 0, 0.02, 0.18, mat), box(0.04, 0.12, 0.05, 0, -0.06, 0.02, mat), box(0.05, 0.08, 0.22, 0, 0.0, -0.18, mat), box(0.03, 0.11, 0.06, 0, -0.08, 0.14, mat));
-  } else {
-    g.add(box(0.035, 0.05, 0.19, 0, 0.02, 0.06, mat), box(0.03, 0.1, 0.045, 0, -0.04, 0.0, mat));
-  }
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  const b = (w, h, d, x, y, z, m = gunMat) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
+  if (kind === 'pistol') { b(.028, .036, .19, 0, .03, .03); b(.026, .02, .15, 0, .004, .02); b(.028, .10, .045, 0, -.045, -.045, gripMat).rotation.x = .2; b(.008, .012, .012, 0, .054, .11); }
+  else if (kind === 'smg') { b(.04, .07, .30, 0, .02, .06); b(.03, .10, .045, 0, -.06, -.05, gripMat); b(.028, .16, .04, 0, -.08, .08); b(.02, .02, .12, 0, .03, .26); b(.03, .03, .16, 0, .03, -.16); }
+  else if (kind === 'shotgun') { b(.035, .05, .34, 0, .02, .02); b(.026, .026, .42, 0, .035, .36); b(.03, .035, .18, 0, 0, .32, gripMat); b(.035, .09, .26, 0, -.02, -.22, gripMat); }
+  else { b(.04, .07, .40, 0, .02, .06); b(.02, .02, .30, 0, .03, .38); b(.034, .05, .20, 0, .025, .28, gripMat); b(.03, .16, .05, 0, -.07, .12).rotation.x = -.25; b(.03, .09, .04, 0, -.05, -.04, gripMat); b(.035, .09, .22, 0, 0, -.22); b(.02, .04, .10, 0, .08, .02); }
   return g;
 }
-function box(w, h, d, x, y, z, mat) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; }
 
 export class HumanRenderer {
-  constructor(scene) { this.scene = scene; this.list = []; this.capMat = new THREE.MeshStandardMaterial({ color: 0x121826, roughness: 0.7 }); }
+  constructor(scene, quality = {}) {
+    this.scene = scene; this.list = []; this.shadow = !!quality.liveShadows;
+    this.lodDist = quality.id === 'low' ? 9 : quality.id === 'high' ? 26 : 16;
+  }
 
-  create(opts = {}) {
-    const S = setup();
-    const pick = (a) => a[Math.floor(Math.random() * a.length)];
-    const colors = { skin: opts.skin ?? pick(SKIN), shirt: opts.shirt ?? pick(SHIRT), pants: opts.pants ?? pick(PANTS), shoes: opts.shoes ?? pick(SHOES), hair: opts.hair ?? pick(HAIR) };
-    const rig = skeletonClone(assets.models.person.scene);
-    const mat = outfitMaterial(colors);
-    let mesh = null;
-    rig.traverse((o) => {
-      if (o.isSkinnedMesh) {
-        o.material = mat; o.castShadow = true; o.receiveShadow = true; mesh = o;
-        o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
-      }
-    });
-    const bones = {}; rig.traverse((o) => { if (o.isBone) bones[o.name] = o; });
-    const mixer = new THREE.AnimationMixer(rig);
-    const act = (name, once) => { const a = mixer.clipAction(S.clips[name]); if (once) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } return a; };
-    const loco = LOCO.map((l) => { const a = act(l.clip); a.play(); a.setEffectiveWeight(l.speed === 0 ? 1 : 0); return a; });
-    const extra = {
-      jump: act('Jump_Loop'), death: act('Death01', true), punch: act('Punch_Jab', true), talk: act('Idle_Talking_Loop'), hit: act('Hit_Chest', true),
-    };
-    for (const k of ['jump', 'talk']) { extra[k].play(); extra[k].setEffectiveWeight(0); }
-    const scale = opts.scale ?? (0.95 + Math.random() * 0.1);
-    rig.scale.setScalar(scale);
-    this.scene.add(rig);
-    // attachments
-    const hand = bones['DEF-handR'] || bones['DEF-hand.R'] || Object.values(bones).find((b) => /hand.?R$/i.test(b.name));
-    const head = bones['DEF-head'] || Object.values(bones).find((b) => /head$/i.test(b.name));
-    const guns = { short: gunMesh(false), long: gunMesh(true) };
-    for (const gm of Object.values(guns)) { gm.visible = false; hand && hand.add(gm); gm.scale.setScalar(1 / scale); }
-    // hand bone local axes: barrel along the fingers, grip down
-    guns.short.position.set(0, 0.09, 0.02); guns.short.rotation.set(Math.PI / 2, 0, 0);
-    guns.long.position.set(0, 0.1, 0.03); guns.long.rotation.set(Math.PI / 2, 0, 0);
-    let cap = null;
-    if (opts.cap && head) {
-      cap = new THREE.Group();
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.112, 0.08, 14), this.capMat); crown.position.y = 0.17;
-      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.012, 0.1), this.capMat); brim.position.set(0, 0.14, 0.1);
-      cap.add(crown, brim); cap.scale.setScalar(1 / scale); head.add(cap);
-    }
+  create(o = {}) {
+    const st = setup(), pick = (a) => a[Math.floor(Math.random() * a.length)];
+    const look = o.look || (o.cap ? 'm_cop' : pick(LOOKS)), L = st.looks[look] || st.looks.m_tee;
+    const rig = skeletonClone(L.scene), bones = {}; let mesh = null;
+    const mat = outfitMaterial({ skin: o.skin ?? pick(SKIN), shirt: o.shirt ?? pick(SHIRT), pants: o.pants ?? pick(PANTS), shoes: o.shoes ?? pick(SHOES), hair: o.hair ?? pick(HAIR) }, L.sex, o.style ?? (o.cap ? 0 : Math.floor(Math.random() * 4)));
+    rig.traverse((n) => { if (n.isBone) bones[n.name] = n; if (n.isSkinnedMesh) mesh = n; });
+    mesh.material = mat; mesh.castShadow = this.shadow; mesh.receiveShadow = true;
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, .9, 0), 1.7);
+    const mixer = new THREE.AnimationMixer(rig), clips = st.clips[L.sex];
+    const act = (n, once) => { const a = mixer.clipAction(clips[n]); if (once) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } return a; };
+    const loco = LOCO.map((n, i) => { const a = act(n); a.play(); a.time = Math.random() * a.getClip().duration; a.setEffectiveWeight(i ? 0 : 1); return a; });
+    const ex = { jump: act('Jump_Loop'), talk: act('Idle_Talking_Loop'), death: act('Death01', true), jab: act('Punch_Jab', true), cross: act('Punch_Cross', true) };
+    for (const k of ['jump', 'talk']) { ex[k].play(); ex[k].setEffectiveWeight(0); }
+    const scale = o.scale ?? (.95 + Math.random() * .08);
+    rig.scale.setScalar(scale); this.scene.add(rig);
     const h = {
-      x: 0, y: 0, z: 0, yaw: 0, phase: 0, move: 0, run: 0, speed: 0, visible: true, grounded: true,
-      down: 0, scale, aim: 0, weapon: opts.weapon || null, cap: !!opts.cap, punch: 0, aimPitch: 0, talk: !!opts.talk,
-      _r: { rig, mesh, mixer, loco, extra, bones, guns, cap, mat, aimW: 0, dead: false, lastPunch: 0, locoW: [1, 0, 0, 0], tick: 0, frame: Math.floor(Math.random() * 3) },
+      x: 0, y: 0, z: 0, yaw: 0, phase: 0, move: 0, run: 0, speed: 0, visible: true, grounded: true, down: 0, scale, aim: 0, weapon: o.weapon || null, punch: 0, aimPitch: 0, talk: !!o.talk,
+      _r: { rig, mesh, mat, mixer, loco, ex, bones, lod: L.lod, full: mesh.geometry, guns: {}, aimW: 0, dead: false, w: [1, 0, 0, 0], airW: 0, tick: 0, frame: Math.floor(Math.random() * 4), combo: 0, phase: Math.random() },
     };
     this.list.push(h);
     return h;
   }
-
   remove(h) {
     const i = this.list.indexOf(h); if (i >= 0) this.list.splice(i, 1);
     const r = h._r; this.scene.remove(r.rig); r.mixer.stopAllAction(); r.mixer.uncacheRoot(r.rig); r.mat.dispose();
   }
 
-  update(dt = 0.016, camPos) {
-    const S = setup();
+  update(dt = 1 / 60, cam) {
+    const st = setup();
     for (const h of this.list) {
       const r = h._r, rig = r.rig;
-      rig.visible = h.visible;
-      if (!h.visible) continue;
-      rig.position.set(h.x, h.y, h.z);
-      rig.rotation.set(0, h.yaw, 0);
+      rig.visible = h.visible; if (!h.visible) continue;
+      rig.position.set(h.x, h.y, h.z); rig.rotation.y = h.yaw;
+      const far = cam ? Math.hypot(h.x - cam.x, h.z - cam.z) : 0;
+      if (far > 130) { rig.visible = false; continue; }
+      const g = far > this.lodDist && !h.isPlayer ? r.lod : r.full;
+      if (r.mesh.geometry !== g) r.mesh.geometry = g;
       // distant people animate at a lower rate
-      const far = camPos ? (h.x - camPos.x) ** 2 + (h.z - camPos.z) ** 2 : 0;
-      if (far > 160 * 160) { rig.visible = false; continue; }
       r.tick += dt;
-      const every = far > 70 * 70 ? 3 : 1;
-      if (++r.frame % every && !h.isPlayer) continue;
-      const step = r.tick; r.tick = 0;
+      const every = h.isPlayer || far < 25 ? 1 : far < 55 ? 2 : 4;
+      if (++r.frame % every) continue;
+      const s = r.tick; r.tick = 0; if (s <= 0) continue;
 
-      // ---- death / knock-down
-      const down = h.down > 0.5;
-      if (down && !r.dead) { r.dead = true; r.extra.death.reset().setEffectiveWeight(1).fadeIn(0.15).play(); }
-      if (!down && r.dead) { r.dead = false; r.extra.death.fadeOut(0.4); }
-      const dw = r.dead ? 1 : 0;
-
-      // ---- locomotion blend by speed
-      const sp = h.speed ?? h.move * (2 + h.run * 4);
-      const air = h.grounded === false && !r.dead;
-      let wts = [0, 0, 0, 0];
-      if (sp < 0.15) wts[0] = 1;
-      else {
-        let k = 1; while (k < 3 && sp > LOCO[k].speed) k++;
-        const a = LOCO[k - 1].speed, b = LOCO[k].speed, t = Math.min(1, Math.max(0, (sp - a) / (b - a)));
-        if (sp > LOCO[3].speed) { wts[3] = 1; } else { wts[k - 1] = 1 - t; wts[k] = t; }
+      const down = h.down > .5;
+      if (down && !r.dead) { r.dead = true; r.ex.death.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.5).fadeIn(.12).play(); }
+      if (!down && r.dead) { r.dead = false; r.ex.death.fadeOut(.35); }
+      // blend idle / walk / jog / sprint by speed
+      const sp = h.speed || 0, V = st.speeds;
+      let w = [1, 0, 0, 0];
+      if (sp > .12) {
+        w = [0, 0, 0, 0];
+        if (sp >= V[3]) w[3] = 1;
+        else {
+          let k = 1; while (sp > V[k]) k++;
+          const t = (sp - V[k - 1]) / (V[k] - V[k - 1]);
+          if (k === 1) { w[1] = Math.min(1, t * 2.2); w[0] = 1 - w[1]; } else { w[k - 1] = 1 - t; w[k] = t; }
+        }
       }
-      const blend = 1 - Math.exp(-12 * step);
+      const air = h.grounded === false && !r.dead ? 1 : 0; r.airW += (air - r.airW) * (1 - Math.exp(-14 * s));
+      const bl = 1 - Math.exp(-11 * s), live = r.dead ? 0 : 1;
+      // all gaits share one stride phase so blends never scissor the legs
+      let cyc = 0, ws = 0;
+      for (let i = 1; i < 4; i++) { cyc += r.loco[i].getClip().duration * w[i] * (V[i] / Math.max(.4, sp)); ws += w[i]; }
+      if (ws > 0) { r.phase = (r.phase + s / Math.max(.3, cyc / ws) * (h.aim && h.fwd < -.5 ? -1 : 1) + 1) % 1; }
       for (let i = 0; i < 4; i++) {
-        r.locoW[i] += (wts[i] - r.locoW[i]) * blend;
+        r.w[i] += (w[i] - r.w[i]) * bl;
         const a = r.loco[i];
-        a.setEffectiveWeight(r.locoW[i] * (1 - dw) * (air ? 0.15 : 1) * (h.talk && i === 0 ? 0.2 : 1));
-        if (LOCO[i].speed) a.setEffectiveTimeScale(Math.min(1.6, Math.max(0.6, sp / LOCO[i].speed)));
+        a.setEffectiveWeight(r.w[i] * live * (1 - r.airW * .9) * (h.talk && !i ? .15 : 1));
+        if (i) { a.setEffectiveTimeScale(0); a.time = r.phase * a.getClip().duration; }
       }
-      r.extra.jump.setEffectiveWeight(air ? 0.85 : 0);
-      r.extra.talk.setEffectiveWeight(h.talk && sp < 0.15 && !r.dead ? 0.8 : 0);
-      if (h.punch > 0.9 && performance.now() - r.lastPunch > 300) { r.lastPunch = performance.now(); r.extra.punch.reset().setEffectiveWeight(1).fadeIn(0.05).play(); setTimeout(() => r.extra.punch.fadeOut(0.2), 380); }
-      r.mixer.update(step);
+      r.ex.jump.setEffectiveWeight(r.airW);
+      r.ex.talk.setEffectiveWeight(h.talk && sp < .15 && live ? .85 : 0);
+      if (h.punch > .9 && !r.punching) {
+        r.punching = true; h.punch = 0;
+        const a = r.combo++ % 2 ? r.ex.cross : r.ex.jab;
+        a.reset().setEffectiveWeight(3).setEffectiveTimeScale(1.7).fadeIn(.04).play();
+        setTimeout(() => { a.fadeOut(.15); r.punching = false; }, 300);
+      }
+      r.mixer.update(s);
 
-      // ---- weapon in hand + aim pose override for the upper body
-      const gun = h.weapon && h.weapon !== 'fists' && !r.dead;
-      r.guns.short.visible = gun && h.weapon === 'pistol';
-      r.guns.long.visible = gun && h.weapon !== 'pistol';
-      const wantAim = h.aim && gun ? 1 : 0;
-      r.aimW += (wantAim - r.aimW) * (1 - Math.exp(-16 * step));
-      if (r.aimW > 0.01) {
-        const from = S.aim.mid;
-        for (const name in from) {
-          const b = r.bones[name]; if (!b) continue;
-          b.quaternion.slerp(from[name], r.aimW);
+      // weapon in hand; aiming overrides the arms, chest and head
+      const armed = h.weapon && h.weapon !== 'fists' && !r.dead ? h.weapon : null;
+      if (armed && !r.guns[armed]) { const m = gun(armed); m.position.copy(st.gunP); m.quaternion.copy(st.gunQ); r.bones.hand_r.add(m); r.guns[armed] = m; }
+      for (const k in r.guns) r.guns[k].visible = k === armed && far < 60;
+      r.aimW += ((h.aim && armed ? 1 : 0) - r.aimW) * (1 - Math.exp(-18 * s));
+      if (r.aimW > .01) {
+        const pitch = Math.max(-.9, Math.min(.9, h.aimPitch || 0));
+        rig.updateMatrixWorld(true);
+        for (const [n, ref] of [['spine_03', st.chest], ['Head', st.head]]) {
+          const b = r.bones[n];
+          b.parent.getWorldQuaternion(_p); _d.setFromAxisAngle(_x, pitch);
+          _q.copy(_p).invert().multiply(rig.quaternion).multiply(_d).multiply(ref);
+          b.quaternion.slerp(_q, r.aimW); b.updateMatrixWorld(true);
         }
-        // bend the chest and neck to follow the aim up/down (world-space tilt about the body's right axis)
-        const pitch = Math.max(-0.9, Math.min(0.9, h.aimPitch || 0));
-        const right = _right.set(-Math.cos(h.yaw), 0, Math.sin(h.yaw));
-        for (const [name, k] of [['DEF-spine003', 0.55], ['DEF-neck', 0.35]]) {
-          const b = r.bones[name]; if (!b || !b.parent) continue;
-          b.parent.updateWorldMatrix(true, false);
-          b.parent.getWorldQuaternion(_pq);
-          _dq.setFromAxisAngle(right, -pitch * k * r.aimW);
-          _tq.copy(_pq).invert().multiply(_dq).multiply(_pq);
-          b.quaternion.premultiply(_tq);
-        }
+        for (const n in st.aim) r.bones[n].quaternion.slerp(st.aim[n], r.aimW);
       }
     }
   }

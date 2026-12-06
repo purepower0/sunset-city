@@ -4,7 +4,7 @@ import { WEAPONS, fireWeapon } from './weapons.js';
 import { explode } from './combat.js';
 import { Sound } from './audio.js';
 import { N, P, RW, LANES } from './city.js';
-import { PERSON_GROUPS } from './physics.js';
+import { makeWalker, makeController, walk, EYE } from './walk.js';
 import { clamp, angleDiff } from './util.js';
 
 // heat needed for each star; crimes add heat, stars never drop while cops can see you
@@ -19,9 +19,7 @@ export class Police {
     this.lastKnown = new THREE.Vector3();
     this.cops = []; this.cars = []; this.heli = null;
     this.spawnT = 0; this.roadblockT = 20; this.clearT = 0;
-    const { R, world } = game.physics;
-    this.cc = world.createCharacterController(0.03);
-    this.cc.enableAutostep(0.45, 0.2, false); this.cc.enableSnapToGround(0.4);
+    this.cc = makeController(game.physics);
   }
 
   // ---------------------------------------------------------------- crimes & wanted level
@@ -87,12 +85,10 @@ export class Police {
     }
   }
   spawnCop(x, z, car) {
-    const { R, world } = this.game.physics;
     const lvl = this.stars;
     const weapon = lvl >= 5 ? 'rifle' : lvl >= 3 ? 'smg' : 'pistol';
     const h = this.game.humans.create({ shirt: 0x1b2a44, pants: 0x161d2c, cap: 0x121826, weapon, scale: 0.98 + Math.random() * 0.08 });
-    const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, 1.2, z));
-    const collider = world.createCollider(R.ColliderDesc.capsule(0.55, 0.32).setCollisionGroups(PERSON_GROUPS), body);
+    const { body, collider } = makeWalker(this.game.physics, x, z);
     const cop = { kind: 'cop', h, body, collider, hp: 100, dead: false, weapon, fireT: 1 + Math.random(), vy: 0, car, arrestT: 0, downT: 0, vel: new THREE.Vector3(), strafe: Math.random() < 0.5 ? -1 : 1, strafeT: 0 };
     this.cops.push(cop);
     return cop;
@@ -272,15 +268,10 @@ export class Police {
       if (speed > 2) { mx = Math.sin(dir); mz = Math.cos(dir); }
     } else if (cop.leave) { speed = 1.6; face = h.yaw; mx = Math.sin(face); mz = Math.cos(face); }
     const len = Math.hypot(mx, mz) || 1;
-    cop.vy -= 18 * dt;
-    const desired = { x: mx / len * speed * dt, y: cop.vy * dt, z: mz / len * speed * dt };
-    this.cc.computeColliderMovement(cop.collider, desired, undefined, PERSON_GROUPS);
-    const mv = this.cc.computedMovement();
-    if (this.cc.computedGrounded()) cop.vy = -1;
-    cop.body.setNextKinematicTranslation({ x: t.x + mv.x, y: t.y + mv.y, z: t.z + mv.z });
-    h.x = t.x + mv.x; h.y = t.y + mv.y - 0.87; h.z = t.z + mv.z;
+    const mv = walk(g.physics, this.cc, cop.body, cop.collider, cop, mx / len * speed, mz / len * speed, dt, -18, g.city.heightAt(t.x, t.z));
+    h.x = mv.x; h.y = mv.y - EYE; h.z = mv.z;
     h.yaw += angleDiff(h.yaw, face) * Math.min(1, dt * 10);
-    const sp = Math.hypot(mv.x, mv.z) / Math.max(dt, 1e-4);
+    const sp = Math.hypot(mv.dx, mv.dz) / Math.max(dt, 1e-4);
     h.move = clamp(sp / 3, 0, 1); h.run = clamp((sp - 2) / 5, 0, 1); h.speed = sp;
     // run over by a car?
     for (const car of g.traffic.cars) {

@@ -35,13 +35,11 @@ export class CameraRig {
 
   snapTo(pos) { this.pivot.copy(pos); this.pivotVel.set(0, 0, 0); }
 
-  springPivot(target, stiffness, dt) {
-    // critically damped spring: fast, never overshoots, no lag "swing"
-    const w = stiffness, k = w * w, c = 2 * w;
-    _v.subVectors(target, this.pivot).multiplyScalar(k).addScaledVector(this.pivotVel, -c);
-    this.pivotVel.addScaledVector(_v, dt);
-    this.pivot.addScaledVector(this.pivotVel, dt);
-    if (this.pivot.distanceToSquared(target) > 100) this.snapTo(target); // teleports
+  // horizontal follow is exact (no lag, no wobble); only height is eased so curbs and bumps stay soft
+  follow(target, dt) {
+    const dy = target.y - this.pivot.y;
+    this.pivot.x = target.x; this.pivot.z = target.z;
+    this.pivot.y = Math.abs(dy) > 4 ? target.y : this.pivot.y + dy * (1 - Math.exp(-14 * dt));
   }
 
   update(dt, time) {
@@ -49,7 +47,7 @@ export class CameraRig {
     dt = Math.min(dt, 0.05);
     let wantDist, wantOffset, wantFov, pivotTarget, stiffness, ignoreBody;
     if (pl.vehicle) {
-      const car = pl.vehicle, p = car.position;
+      const car = pl.vehicle, p = car.obj.position;
       const v = car.body.linvel(), sp = Math.hypot(v.x, v.z);
       // follow the car's heading (blended toward its velocity when sliding) unless the player is looking around
       const f = car.forward(new THREE.Vector3());
@@ -68,7 +66,7 @@ export class CameraRig {
       ignoreBody = car.body;
     } else {
       const h = pl.h;
-      const base = pl.dead || pl.ragdoll > 0 ? new THREE.Vector3(h.x, h.y + 0.6, h.z) : pl.position.add(new THREE.Vector3(0, 0.62, 0));
+      const base = pl.dead || pl.ragdoll > 0 ? new THREE.Vector3(h.x, h.y + 0.6, h.z) : new THREE.Vector3(h.x, h.y + 1.5, h.z);
       pivotTarget = base;
       stiffness = 22;
       this.aim = damp(this.aim, pl.aiming ? 1 : 0, 14, dt);
@@ -78,7 +76,7 @@ export class CameraRig {
       wantOffset = 0.32 * (1 - this.aim) + 0.62 * this.aim;
       wantFov = this.baseFov - 12 * this.aim;
     }
-    this.springPivot(pivotTarget, stiffness, dt);
+    this.follow(pivotTarget, dt);
     this.offset = damp(this.offset, wantOffset, 10, dt);
     this.fov = damp(this.fov, wantFov, 6, dt);
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, angleDiff } from './util.js';
 import { Arsenal } from './weapons.js';
-import { PERSON_GROUPS } from './physics.js';
+import { makeWalker, makeController, walk, EYE } from './walk.js';
 
 const WALK = 1.6, RUN = 4.4, SPRINT = 7.2, AIMWALK = 2.4, JUMP = 6.2, GRAV = -18;
 
@@ -9,16 +9,10 @@ export class Player {
   constructor(game, x, z) {
     this.game = game;
     this.kind = 'player';
-    const { R, world } = game.physics;
-    this.h = this.human = game.humans.create({ shirt: 0x2b3a4a, pants: 0x2a2d33, skin: 0xd9a47e, hair: 0x1b1410, shoes: 0x1a1a1a, scale: 1 });
+    this.h = this.human = game.humans.create({ look: 'm_shirt', shirt: 0x3c4a44, pants: 0x2c3a55, skin: 0xf0d6c0, hair: 0x1b1410, shoes: 0x2a1d14, style: 0, scale: 1 });
     this.h.isPlayer = true;
-    this.body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, 1.2, z));
-    this.collider = world.createCollider(R.ColliderDesc.capsule(0.55, 0.32).setCollisionGroups(PERSON_GROUPS), this.body);
-    this.cc = world.createCharacterController(0.03);
-    this.cc.enableAutostep(0.45, 0.2, false);
-    this.cc.enableSnapToGround(0.4);
-    this.cc.setMaxSlopeClimbAngle(50 * Math.PI / 180);
-    this.cc.setApplyImpulsesToDynamicBodies(true);
+    Object.assign(this, makeWalker(game.physics, x, z));
+    this.cc = makeController(game.physics);
     this.vy = 0; this.grounded = false; this.yaw = 0; this.speed = 0;
     this.vehicle = null; this.ragdoll = 0; this.kick = new THREE.Vector3();
     this.health = 100; this.armor = 0; this.dead = false; this.aiming = false;
@@ -70,22 +64,17 @@ export class Player {
       h.aim = this.aiming || firing ? 1 : 0;
       h.punch = Math.max(0, (h.punch || 0) - dt * 2.5);
     }
-    this.vy += GRAV * dt;
-    const desired = { x: v.x * dt, y: this.vy * dt, z: v.z * dt };
-    this.cc.computeColliderMovement(this.collider, desired, undefined, PERSON_GROUPS);
-    const mv = this.cc.computedMovement();
     const wasGrounded = this.grounded;
-    this.grounded = this.cc.computedGrounded();
-    if (this.grounded && this.vy < 0) this.vy = -1;
+    const n = walk(this.game.physics, this.cc, this.body, this.collider, this, v.x, v.z, dt, GRAV, this.game.city.heightAt(t.x, t.z));
     if (!wasGrounded && this.grounded) h.landT = 0.25;
-    // bumped into a wall: lose that part of the velocity
-    if (dt > 0) { const ax = mv.x / dt, az = mv.z / dt; if (Math.abs(ax) < Math.abs(v.x) * 0.5) v.x = ax; if (Math.abs(az) < Math.abs(v.z) * 0.5) v.z = az; }
-    this.body.setNextKinematicTranslation({ x: t.x + mv.x, y: t.y + mv.y, z: t.z + mv.z });
-    if (t.y < -3 && !this.dead) this.game.killPlayer('drowned');
+    // ran into a wall: lose that part of the velocity
+    if (Math.abs(n.dx) < Math.abs(v.x * dt) * 0.5) v.x = n.dx / dt;
+    if (Math.abs(n.dz) < Math.abs(v.z * dt) * 0.5) v.z = n.dz / dt;
+    if (t.y < -2.2 && !this.dead) this.game.killPlayer('drowned');
     // pose for the character renderer
-    h.x = t.x + mv.x; h.y = t.y + mv.y - 0.87; h.z = t.z + mv.z;
+    h.x = n.x; h.y = n.y - EYE; h.z = n.z;
     h.yaw = this.yaw;
-    const sp = Math.hypot(mv.x, mv.z) / Math.max(dt, 1e-4);
+    const sp = Math.hypot(n.dx, n.dz) / Math.max(dt, 1e-4);
     this.speed = sp;
     h.speed = this.dead || this.ragdoll > 0 ? 0 : sp;
     h.grounded = this.grounded;
