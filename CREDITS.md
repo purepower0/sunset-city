@@ -13,5 +13,11 @@ Fire hydrant, metal trash can, painted wooden bench, exterior AC unit, utility b
 ## Made for this game
 Cars, hearse, chapel and cemetery (modeled in Blender), loading screen art, lettering, and the sky, buildings, shop signs, trees, roads and sounds (generated in code)
 
+## Voices
+Made with ElevenLabs (elevenlabs.io)
+
+## Music
+Main theme made for this game by its creator with an AI music tool
+
 ## Libraries
 three.js (MIT), Rapier physics (Apache-2.0), Vite (MIT)

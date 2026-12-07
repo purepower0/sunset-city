@@ -21,7 +21,7 @@ import { HORIZON, SUN_DIR } from './sky.js';
 import { WheelBatch, Blobs } from './carmesh.js';
 import { loadQuality, saveQuality, PRESETS } from './quality.js';
 import { clamp, angleDiff, store } from './util.js';
-import { Dialogue } from './dialogue.js';
+import { Dialogue, setVoiceVolume } from './dialogue.js';
 import { Cutscene } from './cutscene.js';
 import { Markers } from './markers.js';
 import { People } from './people.js';
@@ -146,7 +146,7 @@ class Game {
     $('#m-quit').onclick = () => { this.togglePause(false); if (this.missions.run) this.missions.fadeThen(() => this.missions.quit()); };
     $('#m-replay').onclick = () => { this.togglePause(false); this.missions.replay(1); };
     const slider = (id, get, set) => { const s = $('#' + id), v = $('#' + id + '-v'), paint = () => { v.textContent = Math.round(s.value * 100) + '%'; }; s.value = get; paint(); s.oninput = () => { set(+s.value); paint(); }; };
-    slider('vmusic', Music.volume, (v) => Music.setVolume(v)); slider('vsfx', store.get('vsfx', 1), (v) => Sound.setVolume(v));
+    slider('vmusic', Music.volume, (v) => Music.setVolume(v)); slider('vsfx', store.get('vsfx', 1), (v) => Sound.setVolume(v)); slider('vvoice', store.get('vvoice', 1), (v) => setVoiceVolume(v));
     const rig = () => this.rig;
     const sens = $('#sens'), fov = $('#fov'), inv = $('#invy');
     sens.value = store.get('sens', 1); fov.value = store.get('fov', 64); inv.checked = store.get('invertY', false);

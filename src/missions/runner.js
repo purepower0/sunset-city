@@ -4,6 +4,7 @@ import { Person } from '../people.js';
 import { Music, DROP } from '../music.js';
 import { Sound } from '../audio.js';
 import { title } from '../lettering.js';
+import { preloadVoices } from '../dialogue.js';
 import { store } from '../util.js';
 import M01 from './m01.js';
 
@@ -76,7 +77,7 @@ export class Missions {
     if (this.run) this.finishRun();
     if (this.start0) { g.markers.remove(this.start0); this.start0 = null; }
     this.hideResult();
-    this.run = new Run(this, def); this.cp = step;
+    this.run = new Run(this, def); this.cp = step; preloadVoices('m' + String(def.n).padStart(2, '0'));
     this.prepare(); g.police.reset(); g.police.off = !def.police;
     def.begin?.(this.run);
     this.go(step, step > 0);
@@ -143,6 +144,7 @@ export class Missions {
   updateResult(dt) {
     const R = this.result, inp = this.game.input; R.t += dt;
     if (R.kind === 'pass') {
+      if (R.t > 2.2 && !R.said) { R.said = true; this.game.dialogue.speak(this.run.def.quoteId); }
       const k = Math.min(1, Math.max(0, (R.t - 1) / 1.3)), n = Math.round(R.cost * (1 - (1 - k) ** 3) / 100) * 100;
       if (n !== R.shown) { R.shown = n; this.el.querySelector('.r-num').innerHTML = title(money(n)); }
     }

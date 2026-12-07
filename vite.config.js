@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
-import { existsSync, readdirSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 
 // Recorded lines: every public/assets/voice/<mission>/<id>.mp3 is picked up automatically (see src/dialogue.js).
-const root = 'public/assets/voice';
-const voices = existsSync(root) ? readdirSync(root, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => f.endsWith('.mp3')).map((f) => f.slice(0, -4)) : [];
+// voices.json, written by tools/voice/takes.mjs, adds each one's length and volume.
+const root = 'public/assets/voice', info = existsSync(root + '/voices.json') ? JSON.parse(readFileSync(root + '/voices.json', 'utf8')) : {}, voices = {};
+if (existsSync(root)) for (const f of readdirSync(root, { recursive: true })) { const id = String(f).replaceAll('\\', '/').replace(/\.mp3$/, ''); if (String(f).endsWith('.mp3')) voices[id] = info[id] || [0, 2]; }
 
 export default defineConfig({
   base: './',

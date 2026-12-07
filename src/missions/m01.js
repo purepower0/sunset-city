@@ -87,7 +87,7 @@ const funeral = {
       { at: [250.6, 1.84, 649.35], look: J, fov: 25, lines: [L('june', 'Twenty-four.', '10')] },
       { at: [252.7, 2.12, 650.1], to: [253.1, 2.12, 650.1], look: [248.9, 1.6, 650.05], fov: 30, lines: [L('andrew', 'Jesus!', '11', { gap: 1 })] },
       { at: [251.75, 2.05, 649.5], to: [251.65, 2.0, 649.3], look: [249.85, 1.52, 646.6], fov: 37, lines: [L('dolly', 'Boys. Put Mr. Pike back in the car. He can lie in the cooler till somebody pays.', '12')], pad: .5,
-        start: () => { const a = m.people.goon1, b = m.people.goon2; a.place(248.4, 643.2, 0); b.place(251.6, 643.0, 0); a.walkTo(248.7, 645.9, 1.5); b.walkTo(251.0, 645.8, 1.5); }, cues: [[4.4, () => g.cut.fade(1, 1.1)]] },
+        start: () => { const a = m.people.goon1, b = m.people.goon2; a.place(248.4, 643.2, 0); b.place(251.6, 643.0, 0); a.walkTo(248.7, 645.9, 1.5); b.walkTo(251.0, 645.8, 1.5); }, cues: [[5.5, () => g.cut.fade(1, 1.1)]] },
     ], { onEnd: () => { g.cut.setBlack(1); m.data.go = true; } });
   },
   done: (m) => m.data.go,
@@ -227,6 +227,7 @@ export default {
   n: 1, name: 'Open Casket', auto: true, police: false,
   at: [250, 612], quitAt: [250, 606, Math.PI], after: [838, 711.6, -E],
   quote: 'Hearse is totaled. The coffin, I don\'t know. I\'ve never had to price a coffin.',
+  quoteId: 'm01/29',
   steps: [funeral, fight, getIn, chase, crash],
   left(g) { g.hud.toast('That was Mission 1. The city is yours until the next one.', 6000); },
   cleanup(m) { const g = m.game, pl = g.player; g.missionCrash = null; g.noGuns = false; pl.h.anim = null; pl.h.mood = null; pl.h.look = null; pl.h.talk = false; if (m.data.gun) pl.arsenal.current = m.data.gun; Music.stop(.8); },
