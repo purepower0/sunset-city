@@ -28,6 +28,7 @@ export function walk({ R, world }, cc, body, collider, s, vx, vz, dt, gravity, m
     if (y < floor - 0.22) y = floor - 0.22;
     s.vy = 0; s.grounded = true;
   } else s.grounded = false;
-  body.setNextKinematicTranslation({ x, y, z });
+  // move now, not at the next physics tick: otherwise people who think once per frame crawl on fast screens
+  body.setTranslation({ x, y, z }, true); body.setNextKinematicTranslation({ x, y, z });
   return { x, y, z, dx, dz };
 }

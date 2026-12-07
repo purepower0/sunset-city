@@ -11,7 +11,7 @@ Everything here is CC0 (public domain) or original. CC0 needs no attribution; cr
 Fire hydrant, metal trash can, painted wooden bench, exterior AC unit, utility boxes, planter box, modular street seating, trash bag, cardboard box, picnic table, outdoor table set, potted plant
 
 ## Made for this game
-Cars (modeled in Blender), and the sky, buildings, shop signs, trees, roads and sounds (generated in code)
+Cars, hearse, chapel and cemetery (modeled in Blender), loading screen art, lettering, and the sky, buildings, shop signs, trees, roads and sounds (generated in code)
 
 ## Libraries
 three.js (MIT), Rapier physics (Apache-2.0), Vite (MIT)

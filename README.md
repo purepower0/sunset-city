@@ -12,6 +12,7 @@ An open-world crime game set in an original sunny West Coast city. It runs in th
 | Shift | Sprint |
 | Space | Jump / handbrake |
 | F | Enter / exit vehicle (pulls drivers out of traffic) |
+| E | Talk / start a mission |
 | Left click | Shoot (also from inside cars) / punch |
 | Right click | Aim over the shoulder |
 | 1–5, mouse wheel | Switch weapon |

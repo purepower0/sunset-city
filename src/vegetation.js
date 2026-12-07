@@ -106,5 +106,17 @@ export function treeKinds() {
     }
     kinds.push({ parts: [[trunk(.2, .13, H + .6, .1, false), bark], [toGeo(f), leafMat(clump())]], r: .25 });
   }
+  // 4. cypress: a tall dark flame of a tree
+  {
+    const f = buf(), H = 7.2;
+    for (let i = 0; i < 64; i++) {
+      const t = (i + .5) / 64, y = .5 + t * H, w = .78 * Math.pow(Math.sin(Math.PI * (.14 + t * .84)), .8) + .05, a = i * 2.39996, n = [Math.cos(a), .25, Math.sin(a)], c = [n[0] * w * .72, y, n[2] * w * .72], sz = .46 + w * .3;
+      const U = new THREE.Vector3(-Math.sin(a), (r() - .5) * .4, Math.cos(a)).normalize(), V = new THREE.Vector3(n[0] * -.28, 1, n[2] * -.28).normalize(), o = f.pos.length / 3;
+      for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { f.pos.push(c[0] + (U.x * su * .75 + V.x * sv * 1.35) * sz, c[1] + (U.y * su + V.y * sv * 1.35) * sz, c[2] + (U.z * su * .75 + V.z * sv * 1.35) * sz); f.nrm.push(n[0], .35, n[2]); f.uv.push((su + 1) / 2, (sv + 1) / 2); }
+      f.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    }
+    const m = leafMat(kinds[2].parts[1][1].map); m.color.set(0x8ba183);
+    kinds.push({ parts: [[trunk(.16, .1, 2, 0, false), bark], [toGeo(f), m]], r: .3 });
+  }
   return kinds;
 }

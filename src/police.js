@@ -24,7 +24,7 @@ export class Police {
 
   // ---------------------------------------------------------------- crimes & wanted level
   crime(type, pos, witnessed = true) {
-    if (this.game.player.dead) return;
+    if (this.game.player.dead || this.off) return; // off: some missions have no police
     if (!witnessed && !this.someoneSees(pos || this.game.player.position)) return;
     const before = this.stars;
     // shooting into the air only earns one star; hurting people is what escalates
@@ -275,8 +275,8 @@ export class Police {
     h.move = clamp(sp / 3, 0, 1); h.run = clamp((sp - 2) / 5, 0, 1); h.speed = sp;
     // run over by a car?
     for (const car of g.traffic.cars) {
-      if (Math.abs(car.speed) < 4) continue;
-      const cp = car.position; if (Math.hypot(cp.x - h.x, cp.z - h.z) > 3.2) continue;
+      const cp = car.pos; if (Math.abs(cp.x - h.x) > 4 || Math.abs(car.speed) < 4) continue;
+      if (Math.hypot(cp.x - h.x, cp.z - h.z) > 3.2) continue;
       const f = car.forward(new THREE.Vector3()), dx = h.x - cp.x, dz = h.z - cp.z;
       if (Math.abs(dx * f.x + dz * f.z) < 2.7 && Math.abs(dx * f.z - dz * f.x) < 1.3) {
         const lv = car.body.linvel();
@@ -298,7 +298,8 @@ export class Police {
   }
   reset() {
     for (const c of [...this.cops]) this.removeCop(c);
-    for (const car of [...this.cars]) this.game.traffic.remove(car);
+    if (this.game.player.vehicle?.police) this.game.leaveCar();
+    for (const car of [...this.cars]) if (this.game.traffic.cars.includes(car)) this.game.traffic.remove(car);
     this.cars = [];
     if (this.heli) { this.heli.destroy(); this.heli = null; }
     this.heat = 0; this.stars = 0; this.lostT = 0;

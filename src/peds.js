@@ -63,7 +63,7 @@ export class Peds {
     const g = this.game, pp = g.focusPosition();
     this.spawnT -= dt;
     if (this.spawnT <= 0 && this.list.filter((p) => !p.dead).length < this.max) { this.spawnT = 0.15; this.spawn(pp); }
-    const cars = g.traffic.cars;
+    const cars = []; for (const c of g.traffic.cars) { const sp = Math.abs(c.speed); if (sp > 3) cars.push([c, c.pos, sp]); } // only moving cars matter
     for (const p of [...this.list]) {
       const h = p.h;
       const dist = Math.hypot(h.x - pp.x, h.z - pp.z);
@@ -80,10 +80,10 @@ export class Peds {
       }
       // flee from fast cars nearby
       let speed = p.speed;
-      for (const c of cars) {
-        const cp = c.position, cd = Math.hypot(cp.x - h.x, cp.z - h.z);
-        if (cd < 9 && Math.abs(c.speed) > 8) { p.flee = 2; }
-        if (cd < 3.2 && Math.abs(c.speed) > 3) this.checkHit(p, c);
+      for (const [c, cp, sp] of cars) {
+        const cd = Math.hypot(cp.x - h.x, cp.z - h.z);
+        if (cd < 9 && sp > 8) { p.flee = 2; }
+        if (cd < 3.2) this.checkHit(p, c);
       }
       if (p.dead) continue;
       if (p.flee > 0) { p.flee -= dt; speed = 4.2; }

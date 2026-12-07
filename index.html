@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sunset City</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%23ff7a5b%27/%3E%3C/svg%3E">
+<link rel="preload" as="image" href="%BASE_URL%assets/loading/city.webp">
+<link rel="preload" as="image" href="%BASE_URL%assets/loading/andrew.webp">
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
@@ -21,44 +23,66 @@
   <div id="weapon"><div id="wname"></div><div id="wammo"></div></div>
   <div id="bars"><div class="bar2 hp"><i id="hp"></i></div><div class="bar2 ar"><i id="ar"></i></div></div>
   <div id="cross"></div>
+  <div id="objective"><i></i><div><b></b><span></span></div></div>
+  <div id="mbar"><div class="mb-bed"><div class="mb-slide"></div></div><div class="mb-col"><b></b><div class="bar2"><i></i></div></div></div>
   <div id="hurt"></div>
   <div id="banner" class="hidden"><div id="banner-t"></div><div id="banner-s"></div></div>
 </div>
 
-<div id="loading" class="screen">
-  <div class="title">SUNSET CITY</div>
-  <div class="bar"><div id="load-bar"></div></div>
-  <div id="load-text" class="sub">Loading the city…</div>
+<!-- story layer: sits above the HUD, below the menus -->
+<div id="story">
+  <div class="lb top"></div><div class="lb bottom"></div>
+  <div id="skip">Hold Space to skip<i></i></div>
+  <div id="mtitle"></div>
+  <div id="black"></div>
+  <div id="subs"></div>
+  <div id="result" class="hidden"></div>
 </div>
 
-<div id="start" class="screen hidden">
-  <div class="title">SUNSET CITY</div>
-  <div class="sub">Steal a car, cause some trouble, lose the cops</div>
-  <table class="keys">
-    <tr><td>W A S D</td><td>Walk / drive</td></tr>
-    <tr><td>Mouse</td><td>Look around</td></tr>
-    <tr><td>Shift</td><td>Sprint</td></tr>
-    <tr><td>Space</td><td>Jump / handbrake</td></tr>
-    <tr><td>F</td><td>Enter / exit vehicle</td></tr>
-    <tr><td>Left / right click</td><td>Shoot / aim (works from cars too)</td></tr>
-    <tr><td>1–5, wheel</td><td>Switch weapon · R reloads</td></tr>
-    <tr><td>Esc</td><td>Menu &amp; graphics settings</td></tr>
-  </table>
-  <button id="start-btn" class="btn">Play</button>
+<div id="loading">
+  <div class="ld-wait"></div>
+  <div class="ld-stage"></div>
+  <div class="ld-foot">
+    <div class="ld-tip"></div>
+    <div class="ld-prompt">Click to enter</div>
+    <div id="load-text">Loading the city</div>
+  </div>
+  <div class="ld-bar"><div id="load-bar"></div></div>
 </div>
 
 <div id="menu" class="screen hidden">
   <div class="panel">
-    <div class="title small">Paused</div>
-    <label class="row">Graphics quality <select id="quality"></select></label>
-    <label class="row">Mouse sensitivity <input id="sens" type="range" min="0.3" max="2.5" step="0.05"> <span id="sens-v"></span></label>
-    <label class="row">Field of view <input id="fov" type="range" min="55" max="85" step="1"> <span id="fov-v"></span></label>
-    <label class="row"><input id="invy" type="checkbox"> Invert mouse Y</label>
-    <div class="sub" id="q-note">Low is for integrated graphics / older laptops. High adds sharper shadows and denser traffic.</div>
-    <button id="resume" class="btn">Resume</button>
+    <div class="title small" id="menu-title">Paused</div>
+    <div class="cols">
+      <div class="col">
+        <button id="resume" class="btn">Resume</button>
+        <button id="m-retry" class="btn ghost hidden">Restart from checkpoint</button>
+        <button id="m-quit" class="btn ghost hidden">Quit mission</button>
+        <button id="m-replay" class="btn ghost hidden">Replay: Open Casket</button>
+        <label class="row">Graphics <select id="quality"></select></label>
+        <label class="row">Mouse speed <input id="sens" type="range" min="0.3" max="2.5" step="0.05"> <span id="sens-v"></span></label>
+        <label class="row">Field of view <input id="fov" type="range" min="55" max="85" step="1"> <span id="fov-v"></span></label>
+        <label class="row">Music <input id="vmusic" type="range" min="0" max="1" step="0.05"> <span id="vmusic-v"></span></label>
+        <label class="row">Sound effects <input id="vsfx" type="range" min="0" max="1" step="0.05"> <span id="vsfx-v"></span></label>
+        <label class="row check"><input id="invy" type="checkbox"> Invert mouse up and down</label>
+        <div class="sub" id="q-note">Low is for older laptops. High adds sharper shadows and busier streets.</div>
+      </div>
+      <table class="keys">
+        <tr><td>W A S D</td><td>Walk / drive</td></tr>
+        <tr><td>Mouse</td><td>Look around</td></tr>
+        <tr><td>Shift</td><td>Sprint</td></tr>
+        <tr><td>Space</td><td>Jump / handbrake</td></tr>
+        <tr><td>F</td><td>Get in or out of a car</td></tr>
+        <tr><td>E</td><td>Talk / start a mission</td></tr>
+        <tr><td>Left / right click</td><td>Shoot or punch / aim</td></tr>
+        <tr><td>1–5, wheel</td><td>Switch weapon</td></tr>
+        <tr><td>R</td><td>Reload / flip your car</td></tr>
+        <tr><td>Esc</td><td>This menu</td></tr>
+      </table>
+    </div>
   </div>
 </div>
 
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/boot.js"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@ export async function loadAll(renderer, quality, onProgress) {
   const gltf = new GLTFLoader(), tl = new THREE.TextureLoader(), jobs = [];
   let done = 0;
   const track = (p) => { jobs.push(p); p.then(() => onProgress && onProgress(++done / jobs.length)); };
-  for (const id of ['sedan', 'hatch', 'suv', 'pickup', 'coupe']) track(gltf.loadAsync(`${BASE}models/${id}.glb`).then((g) => { assets.models[id] = g.scene; }));
+  for (const id of ['sedan', 'hatch', 'suv', 'pickup', 'coupe', 'hearse', 'cemetery']) track(gltf.loadAsync(`${BASE}models/${id}.glb`).then((g) => { assets.models[id] = g.scene; }));
   for (const s of ['m', 'f']) {
     track(gltf.loadAsync(`${BASE}models/people_${s}.glb`).then((g) => { assets.models['people_' + s] = g; }));
     track(tl.loadAsync(`${BASE}models/skin_${s}.jpg`).then((t) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; assets.skin[s] = t; }));

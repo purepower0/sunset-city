@@ -101,10 +101,10 @@ export class Traffic {
     this.parkT -= dt;
     if (this.parkT <= 0 && this.cars.filter((c) => c.parked && !c.driver).length < this.maxParked) { this.parkT = 0.3; this.spawnParked(pp); }
     for (const car of [...this.cars]) {
-      const pos = car.position;
+      const pos = car.pos;
       const d = Math.hypot(pos.x - pp.x, pos.z - pp.z);
       // despawn far away (never the player's car)
-      if (d > (car.parked ? 190 : 260) && car !== g.player.vehicle && !(car.police && g.police.stars > 0 && d < 400)) { this.remove(car); continue; }
+      if (!car.keep && d > (car.parked ? 190 : 260) && car !== g.player.vehicle && !(car.police && g.police.stars > 0 && d < 400)) { this.remove(car); continue; }
       if (car.driver === 'ai') this.drive(car, dt);
       else if (car.driver === null) { car.throttle = 0; car.steerInput = 0; car.handbrake = car.dead ? 1 : car.handbrake; }
     }
@@ -156,9 +156,10 @@ export class Traffic {
       const side = Math.abs(dx * f.z - dz * f.x);
       if (side < rad) best = Math.min(best, along);
     };
-    for (const o of this.cars) if (o !== car) { const p = o.position; check(p.x, p.z, 2.2); }
+    for (const o of this.cars) if (o !== car) { const p = o.pos; check(p.x, p.z, 2.2); }
     for (const p of g.peds.list) if (!p.dead) check(p.h.x, p.h.z, 1.6);
     for (const c of g.police.cops) if (!c.dead) check(c.h.x, c.h.z, 1.6);
+    for (const c of g.people.list) if (!c.dead) check(c.h.x, c.h.z, 1.6);
     const pp = g.player.vehicle ? null : g.player.position;
     if (pp) check(pp.x, pp.z, 1.8);
     return best;

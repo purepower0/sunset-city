@@ -4,6 +4,7 @@ import { assets } from './assets.js';
 import { buildFacadeMaterials, FACADES } from './facades.js';
 import { ground } from './textures.js';
 import { treeKinds } from './vegetation.js';
+import { layCemetery, buildCemetery, CEMETERY } from './places.js';
 import { rng } from './util.js';
 
 // ---------------------------------------------------------------- layout constants
@@ -67,14 +68,14 @@ export class City {
       wall: ground('stucco', 3, 0xf2e9da),
       ...buildFacadeMaterials(),
     };
-    this.build();
   }
 
   P(id, x, y, z, yaw = 0, s = 1) {
     (this.props[id] ||= []).push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(s, s, s)));
   }
 
-  build() {
+  // built in slices: `step(fraction)` is awaited between them so the loading screen stays smooth
+  async build(step = async () => {}) {
     const chunks = new Map();
     const get = (bx, bz, key) => {
       const ck = `${Math.floor(bx / CHUNK)},${Math.floor(bz / CHUNK)}`;
@@ -83,7 +84,7 @@ export class City {
       if (!c[key]) c[key] = new GeoBuilder(FACADES.includes(key) || key === 'awning');
       return c[key];
     };
-    for (let bx = 0; bx < N; bx++) for (let bz = 0; bz < N; bz++) this.buildBlock(bx, bz, (k) => get(bx, bz, k));
+    for (let bx = 0; bx < N; bx++) { for (let bz = 0; bz < N; bz++) this.buildBlock(bx, bz, (k) => get(bx, bz, k)); await step(bx / N * .4); }
     this.mats.awning = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     for (const c of chunks.values()) {
       for (const [k, b] of Object.entries(c)) {
@@ -94,16 +95,10 @@ export class City {
         this.group.add(mesh);
         this.cullable.push(mesh);
       }
+      await step(.5);
     }
-    this.buildGround();
-    this.buildMarkings();
-    this.buildPalms();
-    this.buildStreetLights();
-    this.buildTrafficLights();
-    this.buildProps();
-    this.buildHills();
-    this.buildBeach();
-    this.buildColliders();
+    const parts = ['Ground', 'Markings', 'Palms', 'StreetLights', 'TrafficLights', 'Props', 'Cemetery', 'Hills', 'Beach', 'Colliders'];
+    for (const [i, k] of parts.entries()) { this['build' + k](); await step(.5 + (i + 1) / parts.length * .5); }
   }
 
   // ---------------------------------------------------------------- blocks
@@ -168,16 +163,19 @@ export class City {
   // ---------------------------------------------------------------- districts
   buildPark(B, blk) {
     const r = this.r, ix0 = blk.x0 + SW, iz0 = blk.z0 + SW, ix1 = blk.x1 - SW, iz1 = blk.z1 - SW;
-    // footpaths in a cross, palms and benches
-    const path = B('driveway'), cx = (ix0 + ix1) / 2, cz = (iz0 + iz1) / 2;
+    // footpaths in a cross, palms and benches (the cemetery block uses the same dice rolls, but its own layout)
+    const cem = blk.bx === CEMETERY.bx && blk.bz === CEMETERY.bz;
+    if (cem) layCemetery(this, B, CURB);
+    const path = cem ? new GeoBuilder() : B('driveway'), cx = (ix0 + ix1) / 2, cz = (iz0 + iz1) / 2;
     path.box(cx - 1.5, CURB, iz0, cx + 1.5, CURB + 0.03, iz1, null);
     path.box(ix0, CURB, cz - 1.5, ix1, CURB + 0.03, cz + 1.5, null);
     for (let i = 0; i < 16; i++) {
       const x = r.range(ix0 + 4, ix1 - 4), z = r.range(iz0 + 4, iz1 - 4);
       if (Math.abs(x - cx) < 4 || Math.abs(z - cz) < 4) continue;
-      this.palms.push([x, CURB, z, r(), r() < .7 ? 2 : 0]);
+      const palm = [x, CURB, z, r(), r() < .7 ? 2 : 0];
+      if (!cem) this.palms.push(palm);
     }
-    for (const [dx, dz, yaw] of [[-8, 2.6, Math.PI], [8, -2.6, 0], [2.6, 10, -Math.PI / 2], [-2.6, -10, Math.PI / 2]]) this.P('painted_wooden_bench', cx + dx, CURB, cz + dz, yaw);
+    if (!cem) for (const [dx, dz, yaw] of [[-8, 2.6, Math.PI], [8, -2.6, 0], [2.6, 10, -Math.PI / 2], [-2.6, -10, Math.PI / 2]]) this.P('painted_wooden_bench', cx + dx, CURB, cz + dz, yaw);
   }
 
   buildHouses(B, blk) {
@@ -584,6 +582,8 @@ export class City {
       }
     }
   }
+
+  buildCemetery() { buildCemetery(this, CURB); }
 
   buildHills() {
     // dry green-brown hills wrapping the north, east and west of the city

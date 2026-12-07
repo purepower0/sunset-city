@@ -20,7 +20,16 @@ import { PostFX } from './postfx.js';
 import { HORIZON, SUN_DIR } from './sky.js';
 import { WheelBatch, Blobs } from './carmesh.js';
 import { loadQuality, saveQuality, PRESETS } from './quality.js';
-import { clamp, damp, angleDiff, store } from './util.js';
+import { clamp, angleDiff, store } from './util.js';
+import { Dialogue } from './dialogue.js';
+import { Cutscene } from './cutscene.js';
+import { Markers } from './markers.js';
+import { People } from './people.js';
+import { Missions } from './missions/runner.js';
+import { Music } from './music.js';
+import { title } from './lettering.js';
+
+const NO_INPUT = { down: () => false, pressed: () => false, mouseDown: false, rightDown: false };
 
 const $ = (q) => document.querySelector(q);
 const STATIC_ONLY = groups(0xffff, G_STATIC);
@@ -28,7 +37,8 @@ const HOSPITAL = new THREE.Vector3(2 * P + RW + 2, 1.2, 4 * P + 40);
 const STATION = new THREE.Vector3(7 * P + RW + 2, 1.2, 7 * P + 50);
 
 class Game {
-  async init() {
+  async init(onProgress = () => {}) {
+    const breathe = () => new Promise((r) => setTimeout(r, 0)); // lets the loading screen move between heavy steps
     this.quality = loadQuality();
     const q = this.quality;
     const canvas = $('#game');
@@ -44,9 +54,9 @@ class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.15, 3000);
 
-    const bar = $('#load-bar');
     this.physics = await createPhysics();
-    await loadAll(r, q, (f) => { bar.style.width = Math.round(f * 100) + '%'; });
+    await loadAll(r, q, (f) => onProgress(f * 0.55, 'Loading the city'));
+    onProgress(0.58, 'Building the city'); await breathe();
 
     // clear California afternoon: one sun, sky-coloured ambient light, and haze that matches the horizon
     this.scene.environment = assets.env; this.scene.environmentIntensity = 0.55;
@@ -66,6 +76,8 @@ class Game {
 
     this.post = new PostFX(r, this.scene, this.camera, q);
     this.city = new City(this.scene, this.physics, q);
+    await this.city.build(async (f) => { onProgress(0.58 + f * 0.3); await breathe(); });
+    onProgress(0.9, 'Waking everyone up'); await breathe();
     this.humans = new HumanRenderer(this.scene, q);
     this.wheels = new WheelBatch(this.scene, q.liveShadows);
     this.blobs = new Blobs(this.scene);
@@ -82,6 +94,7 @@ class Game {
     this.peds = new Peds(this);
     this.police = new Police(this);
     this.pickups = new Pickups(this);
+    this.people = new People(this); this.dialogue = new Dialogue(this); this.cut = new Cutscene(this); this.markers = new Markers(this); this.missions = new Missions(this);
     const parked = new Vehicle(this, bx * P + 35, 0.9, bz * P + PARK, 0, 0x7a1414);
     this.traffic.add(parked);
     this.camYaw = -Math.PI / 2 - 0.5; this.camPitch = 0.2; this.camDist = 4.6; this.lastMouse = 0; this.aimBlend = 0;
@@ -90,12 +103,20 @@ class Game {
     this.acc = 0; this.time = 0; this.respawnT = 0;
     this.fps = 60; this.fpsT = 0; this.frames = 0;
     this.setupMenu();
-    $('#loading').classList.add('hidden');
-    $('#start').classList.remove('hidden');
-    $('#start-btn').onclick = () => { $('#start').classList.add('hidden'); canvas.requestPointerLock?.(); this.running = true; };
-    this.last = performance.now();
+    // compile the shaders now, so the first seconds of play don't stutter
+    onProgress(0.95); await breathe();
+    this.city.update(0, this.spawnPoint); this.updateSun();
+    await r.compileAsync(this.scene, this.camera);
+    this.last = performance.now(); this.render(0); await breathe();
+  }
+  // the player pressed Space on the loading screen
+  start() {
+    this.running = true; this.last = performance.now();
+    this.lockMouse();
+    this.missions.begin();
     requestAnimationFrame((t) => this.frame(t));
   }
+  lockMouse() { try { $('#game').requestPointerLock?.()?.catch?.(() => {}); } catch { /* the next click will do it */ } }
 
   focusPosition() { return this.player.vehicle ? this.player.vehicle.position.clone() : this.player.position; }
   actors() {
@@ -103,6 +124,7 @@ class Game {
     if (!this.player.vehicle) out.push(this.player);
     for (const p of this.peds.list) out.push(p);
     for (const c of this.police.cops) out.push(c);
+    for (const p of this.people.list) if (p.hostile && !p.calm) out.push(p);
     return out;
   }
   // true when nothing static blocks the line between a and b
@@ -117,8 +139,14 @@ class Game {
     const sel = $('#quality');
     sel.innerHTML = Object.entries(PRESETS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
     sel.value = this.quality.id;
-    sel.onchange = () => { saveQuality(sel.value); $('#q-note').textContent = 'Reloading to apply…'; setTimeout(() => location.reload(), 300); };
+    sel.onchange = () => { saveQuality(sel.value); sessionStorage.setItem('sc_quick', '1'); if (this.missions.run) sessionStorage.setItem('sc_cp', JSON.stringify([this.missions.run.def.n, this.missions.cp])); $('#q-note').textContent = 'Reloading to apply…'; setTimeout(() => location.reload(), 300); };
     $('#resume').onclick = () => this.togglePause(false);
+    $('#menu-title').innerHTML = title('Paused');
+    $('#m-retry').onclick = () => { this.togglePause(false); if (this.missions.run) this.missions.fadeThen(() => this.missions.retry()); };
+    $('#m-quit').onclick = () => { this.togglePause(false); if (this.missions.run) this.missions.fadeThen(() => this.missions.quit()); };
+    $('#m-replay').onclick = () => { this.togglePause(false); this.missions.replay(1); };
+    const slider = (id, get, set) => { const s = $('#' + id), v = $('#' + id + '-v'), paint = () => { v.textContent = Math.round(s.value * 100) + '%'; }; s.value = get; paint(); s.oninput = () => { set(+s.value); paint(); }; };
+    slider('vmusic', Music.volume, (v) => Music.setVolume(v)); slider('vsfx', store.get('vsfx', 1), (v) => Sound.setVolume(v));
     const rig = () => this.rig;
     const sens = $('#sens'), fov = $('#fov'), inv = $('#invy');
     sens.value = store.get('sens', 1); fov.value = store.get('fov', 64); inv.checked = store.get('invertY', false);
@@ -134,7 +162,12 @@ class Game {
     this.paused = force ?? !this.paused;
     $('#menu').classList.toggle('hidden', !this.paused);
     this.input.noLock = this.paused;
-    if (!this.paused) $('#game').requestPointerLock?.();
+    Music.pause(this.paused); this.dialogue.pause(this.paused);
+    if (this.paused) { this.input.keys.clear(); this.input.mouseDown = this.input.rightDown = false; document.exitPointerLock?.(); this.updateMissionMenu(); } else this.lockMouse();
+  }
+  updateMissionMenu() {
+    const m = this.missions, on = !!m.run && m.result?.kind !== 'pass';
+    $('#m-retry').classList.toggle('hidden', !on); $('#m-quit').classList.toggle('hidden', !on); $('#m-replay').classList.toggle('hidden', !!m.run || !m.save.done.includes(1));
   }
 
   // ---------------------------------------------------------------- vehicles
@@ -143,7 +176,8 @@ class Game {
     if (pl.dead || pl.ragdoll > 0) return;
     if (pl.vehicle) {
       const car = pl.vehicle;
-      if (Math.abs(car.speed) > 12) return;
+      const bail = car.fireT > 0 || car.dead; // a burning car can be jumped out of at any speed
+      if (Math.abs(car.speed) > 12 && !bail) return;
       const p = car.position, f = car.forward(new THREE.Vector3());
       const left = new THREE.Vector3(f.z, 0, -f.x);
       let out = p.clone().addScaledVector(left, 2.3);
@@ -154,19 +188,28 @@ class Game {
       pl.collider.setEnabled(true);
       pl.teleport(out.x, out.y + 1.0, out.z);
       pl.yaw = Math.atan2(f.x, f.z);
+      if (Math.abs(car.speed) > 9) { const v = car.body.linvel(); pl.knockDown(v.x * .6, v.z * .6); }
       return;
     }
     const pp = pl.position;
     let best = null, bd = 4.2;
-    for (const c of this.traffic.cars) { const d = c.position.distanceTo(pp); if (d < bd && !c.dead) { bd = d; best = c; } }
+    for (const c of this.traffic.cars) { if (c.dead || c.locked || c.wreck || c.driver === 'cop' || c.driver === 'npc') continue; const d = c.position.distanceTo(pp); if (d < bd) { bd = d; best = c; } } // never one with a cop or a bad guy at the wheel
     if (!best) return;
     if (best.driver === 'ai') { this.hud.toast('You pulled the driver out.'); this.police.crime('carjack', pp, false); this.ejectDriver(best); }
-    if (best.driver === 'cop') return; // can't take a cruiser with a cop at the wheel
     if (best.police) this.police.crimeTheft(best);
-    best.driver = 'player'; best.ai = null; best.handbrake = 0; best.siren = false;
-    pl.vehicle = best;
+    this.putInCar(best);
+  }
+  putInCar(car) {
+    const pl = this.player;
+    car.driver = 'player'; car.ai = null; car.handbrake = 0; car.siren = false; car.parked = false;
+    pl.vehicle = car; pl.aiming = false;
     pl.collider.setEnabled(false);
     this.rig.lastMouse = -10;
+  }
+  // out of the car right now, whatever it's doing
+  leaveCar() {
+    const pl = this.player, car = pl.vehicle; if (!car) return;
+    const p = car.position; car.driver = null; car.throttle = 0; car.handbrake = 1; pl.vehicle = null; pl.collider.setEnabled(true); pl.teleport(p.x + 2.3, Math.max(p.y, 0) + 1, p.z);
   }
   ejectDriver(car) {
     // the old driver stumbles out and runs off
@@ -204,33 +247,46 @@ class Game {
       act.hp -= dmg;
       if (byPlayer) this.police.crime(act.hp <= 0 ? 'copKill' : 'copAssault', new THREE.Vector3(act.h.x, 0, act.h.z));
       if (act.hp <= 0) this.police.killCop(act, dir, knock);
-    }
+    } else if (act.kind === 'npc') act.hurt(dmg, attacker, dir, knock);
   }
   onGunfire(origin, shooter) {
     this.peds.panic(origin, 45);
     if (shooter && shooter.kind === 'player') this.police.crime('gunfire', origin, false);
   }
   onPedHit(p, car) {
-    if (car === this.player.vehicle) this.police.crime('runover', car.position, false);
+    if (car === this.player.vehicle) { this.police.crime('runover', car.position, false); this.missions.pedHurt(); }
   }
   onVehicleDestroyed(car) {
-    if (car === this.player.vehicle) { this.enterExit(); }
+    if (car === this.player.vehicle || car.lastAttacker) this.missions.carDestroyed();
+    if (car === this.player.vehicle) this.killPlayer();
   }
+  // any car's hard knock. Big ones hurt whoever is driving.
+  onCrash(car, dv) {
+    const mine = this.player.vehicle;
+    if (mine && (car === mine || car.position.distanceTo(mine.position) < 7.5)) this.missions.carDamage(car, Math.min(300, (dv - 6) * 30));
+    if (car === mine && dv > 13) this.hurtDriver((dv - 13) * 1.6);
+    this.missionCrash?.(car, dv);
+  }
+  hurtDriver(dmg) { const pl = this.player; if (!pl.vehicle || pl.dead || dmg <= 0) return; this.damageActor(pl, dmg, null, null); }
   killPlayer(reason) {
     const pl = this.player;
     if (pl.dead) return;
     if (pl.vehicle) { const car = pl.vehicle; pl.vehicle = null; pl.collider.setEnabled(true); const p = car.position; pl.teleport(p.x + 2, p.y + 1, p.z); car.driver = null; }
     pl.dead = true; pl.health = 0;
-    this.respawnT = 5; this.respawnKind = 'dead';
-    this.hud.banner('YOU DIED', reason === 'drowned' ? 'You drowned.' : 'You were taken to the hospital.');
+    this.respawnT = this.missions.active ? 1.8 : 5; this.respawnKind = 'dead';
+    if (!this.missions.active) this.hud.banner('YOU DIED', reason === 'drowned' ? 'You drowned.' : 'You were taken to the hospital.');
   }
   arrestPlayer() {
     const pl = this.player;
     if (pl.dead || this.respawnT > 0) return;
     pl.dead = true; this.respawnT = 4; this.respawnKind = 'arrest';
-    this.hud.banner('ARRESTED', 'The police took your weapons.');
+    if (!this.missions.active) this.hud.banner('ARRESTED', 'The police took your weapons.');
   }
   respawn() {
+    if (this.missions.onPlayerDown(this.respawnKind)) return; // a mission shows its own failed screen
+    this.toHospital();
+  }
+  toHospital() {
     const pl = this.player;
     const at = this.respawnKind === 'arrest' ? STATION : HOSPITAL;
     this.police.reset();
@@ -244,9 +300,10 @@ class Game {
   handleWeapons(dt) {
     const pl = this.player, inp = this.input, a = pl.arsenal;
     a.update(dt);
-    if (pl.dead || pl.ragdoll > 0) return;
-    for (let i = 0; i < ORDER.length; i++) if (inp.pressed('Digit' + (i + 1))) a.select(ORDER[i]);
-    const wheel = inp.takeWheel(); if (wheel) a.cycle(wheel > 0 ? 1 : -1);
+    if (pl.dead || pl.ragdoll > 0 || this.busy) { inp.takeWheel(); inp.takeClicks(); return; }
+    const wheel = inp.takeWheel();
+    if (this.noGuns) a.current = 'fists'; // some missions are fists only
+    else { for (let i = 0; i < ORDER.length; i++) if (inp.pressed('Digit' + (i + 1))) a.select(ORDER[i]); if (wheel) a.cycle(wheel > 0 ? 1 : -1); }
     if (!pl.vehicle && inp.pressed('KeyR')) a.reload();
     const w = a.weapon;
     const clicks = inp.takeClicks();
@@ -264,28 +321,33 @@ class Game {
     this.fx.shake = Math.max(this.fx.shake, w.pellets ? 0.25 : 0.08);
   }
   punch() {
-    const pl = this.player, p = pl.position, f = new THREE.Vector3(Math.sin(pl.yaw), 0, Math.cos(pl.yaw));
+    // swing at whoever is closest to where you're looking, turning to face them
+    const pl = this.player, p = pl.position; let best = null, score = 9;
     pl.yaw = this.camYaw; pl.h.punch = 1;
     for (const act of this.actors()) {
       if (act === pl || act.dead) continue;
-      const dx = act.h.x - p.x, dz = act.h.z - p.z, d = Math.hypot(dx, dz);
-      if (d < 1.9 && (dx * f.x + dz * f.z) / (d || 1) > 0.4) {
-        Sound.play('punch', p);
-        this.damageActor(act, WEAPONS.fists.dmg, pl, f, 4);
-        if (act.kind === 'ped' && !act.dead) { act.hp -= 0; act.flee = 8; }
-        return;
-      }
+      const dx = act.h.x - p.x, dz = act.h.z - p.z, d = Math.hypot(dx, dz), off = Math.abs(angleDiff(this.camYaw, Math.atan2(dx, dz)));
+      if (d < 2.3 && off < 1.25 && d + off < score) { score = d + off; best = act; }
     }
+    if (!best) { Sound.play('whoosh', p); return; }
+    const dir = new THREE.Vector3(best.h.x - p.x, 0, best.h.z - p.z), d = dir.length(); dir.normalize();
+    pl.yaw = Math.atan2(dir.x, dir.z); if (d > 1.2 && pl.vel) pl.vel.set(dir.x * 4.5, 0, dir.z * 4.5); // a step in
+    Sound.play('punch', p); this.fx.shake = Math.max(this.fx.shake, .12);
+    this.fx.puff(best.h.x - dir.x * .25, best.h.y + 1.45, best.h.z - dir.z * .25);
+    this.damageActor(best, WEAPONS.fists.dmg, pl, dir, 4);
+    if (best.kind === 'ped' && !best.dead) best.flee = 8;
   }
+  // true while the player shouldn't be in control (cutscenes, mission passed and failed screens)
+  get busy() { return this.cut.active || this.locked || !!this.missions.result; }
 
   // ---------------------------------------------------------------- simulation
   step(dt) {
-    const pl = this.player, inp = this.input;
+    const pl = this.player, inp = this.busy ? NO_INPUT : this.input;
     if (pl.vehicle) {
       const car = pl.vehicle;
       car.throttle = (inp.down('KeyW') || inp.down('ArrowUp') ? 1 : 0) - (inp.down('KeyS') || inp.down('ArrowDown') ? 1 : 0);
       car.steerInput = (inp.down('KeyA') || inp.down('ArrowLeft') ? 1 : 0) - (inp.down('KeyD') || inp.down('ArrowRight') ? 1 : 0);
-      car.handbrake = inp.down('Space') ? 1 : 0;
+      car.handbrake = inp.down('Space') || this.busy ? 1 : 0;
       if (car.isUpsideDown() && Math.abs(car.speed) < 1 && inp.pressed('KeyR')) {
         const p = car.position; car.body.setTranslation({ x: p.x, y: p.y + 1.5, z: p.z }, true);
         car.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), car.yaw()), true);
@@ -307,8 +369,8 @@ class Game {
     if (!pl.vehicle && !pl.dead) {
       const pp = pl.position;
       for (const c of this.traffic.cars) {
-        if (Math.abs(c.speed) < 5) continue;
-        const cp = c.position, f = c.forward(new THREE.Vector3());
+        const cp = c.pos; if (Math.abs(cp.x - pp.x) > 6 || Math.abs(cp.z - pp.z) > 6 || Math.abs(c.speed) < 5) continue;
+        const f = c.forward(new THREE.Vector3());
         const dx = pp.x - cp.x, dz = pp.z - cp.z;
         if (Math.abs(dx * f.x + dz * f.z) < 2.7 && Math.abs(dx * f.z - dz * f.x) < 1.3 && Math.abs(pp.y - cp.y) < 2) {
           const v = c.body.linvel(), sp = Math.hypot(v.x, v.z);
@@ -322,7 +384,8 @@ class Game {
   updateCamera(dt) {
     const [mx, my] = this.input.takeMouse();
     const rig = this.rig;
-    rig.look(mx, my, this.time, this.player.aiming);
+    if (this.cut.active) { this.cut.apply(this.camera); this.fx.shake = 0; return; }
+    if (!this.busy) rig.look(mx, my, this.time, this.player.aiming);
     if (this.fx.shake > 0) { rig.shake = Math.max(rig.shake, this.fx.shake); this.fx.shake = 0; }
     rig.update(dt || 0.016, this.time);
     this.camYaw = rig.yaw;
@@ -376,7 +439,7 @@ class Game {
   }
   tick(dt) {
     this.time += dt;
-    if (this.input.pressed('KeyF') || this.input.pressed('KeyE')) this.enterExit();
+    if (this.input.pressed('KeyF') && !this.busy) this.enterExit();
     this.handleWeapons(dt);
     this.acc += dt;
     let n = 0;
@@ -386,10 +449,13 @@ class Game {
     this.peds.update(dt);
     this.police.update(dt);
     this.pickups.update(dt, this.time);
+    this.people.update(dt); this.dialogue.update(dt); this.cut.update(dt); this.markers.update(dt, this.time); this.missions.update(dt);
+    this.player.h.guard = this.player.arsenal.weapon.melee && this.people.hostileNear(this.player.h, 7);
     this.city.update(dt, this.camera.position);
     for (const c of this.traffic.cars) c.updateEffects(dt, this.time);
     this.fx.update(dt);
     if (this.respawnT > 0) { this.respawnT -= dt; if (this.respawnT <= 0) this.respawn(); }
+    const mine = this.player.vehicle; if (mine && mine.fireT > 0 && !this.fireWarned) { this.fireWarned = true; this.hud.toast('The car is on fire. Get out!', 3500); } if (!mine) this.fireWarned = false;
   }
   render(dt) {
     // glide between physics ticks so motion is smooth at any refresh rate
@@ -414,6 +480,4 @@ class Game {
 
 function dist(b, p) { return Math.hypot((b.x0 + b.x1) / 2 - p.x, (b.z0 + b.z1) / 2 - p.z); }
 
-const game = new Game();
-window.__game = game;
-game.init().catch((e) => { console.error(e); $('#load-text').textContent = 'Failed to load: ' + e.message; });
+export const game = window.__game = new Game();

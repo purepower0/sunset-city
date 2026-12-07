@@ -98,6 +98,7 @@ export class Fx {
     for (let i = 0; i < 6; i++) this.glow.add(p.x, p.y, p.z, n.x * 3 + (Math.random() - 0.5) * 5, n.y * 3 + Math.random() * 3, n.z * 3 + (Math.random() - 0.5) * 5, 0.08, 1, 0.75, 0.4, 1, 0.25, 0, 12);
     this.smoke.add(p.x, p.y, p.z, n.x, n.y + 0.5, n.z, 0.25, 0.55, 0.53, 0.5, 0.5, 0.6, 1.2);
   }
+  puff(x, y, z) { for (let i = 0; i < 5; i++) this.smoke.add(x, y, z, (Math.random() - .5) * 2, Math.random() * 1.2, (Math.random() - .5) * 2, .1, .85, .8, .74, .5, .28, .7); }
   carSmoke(p, heavy) {
     const c = heavy ? 0.12 : 0.55;
     this.smoke.add(p.x + (Math.random() - 0.5) * 0.6, p.y, p.z + (Math.random() - 0.5) * 0.6, (Math.random() - 0.5), 1.5 + Math.random(), (Math.random() - 0.5), 0.5, c, c, c, 0.45, 2.2, 1.6);

@@ -61,6 +61,7 @@ export function applyShot(game, hit, dmg, attacker, dir) {
   } else if (hit.kind === 'vehicle') {
     fx.impact(hit.point, hit.normal);
     hit.target.damage(dmg * 0.6, attacker);
+    if (hit.target === game.player.vehicle && attacker?.kind !== 'player') game.hurtDriver(dmg * (attacker?.kind === 'heli' ? 0.1 : 0.16)); // some rounds get through to the driver
     Sound.play('impact', hit.point);
   } else if (hit.kind === 'heli') {
     fx.impact(hit.point, hit.normal);

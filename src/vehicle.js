@@ -13,6 +13,7 @@ export const TYPES = {
   suv:    { L: 4.85, W: 1.96, wb: 2.85, R: 0.39, tw: 0.28, zb: 0.42, zt: 1.10, roof: 1.84, mass: 1950, power: 8200, top: 46, weight: 20 },
   pickup: { L: 5.40, W: 1.98, wb: 3.30, R: 0.40, tw: 0.28, zb: 0.45, zt: 1.10, roof: 1.86, mass: 2050, power: 8400, top: 45, weight: 13 },
   coupe:  { L: 4.50, W: 1.88, wb: 2.62, R: 0.34, tw: 0.26, zb: 0.24, zt: 0.78, roof: 1.22, mass: 1250, power: 7600, top: 62, weight: 10 },
+  hearse: { L: 6.00, W: 1.98, wb: 3.74, R: 0.36, tw: 0.25, zb: 0.30, zt: 0.95, roof: 1.62, mass: 2300, power: 11500, top: 50, weight: 0 },
 };
 export function randomType() {
   let r = Math.random() * Object.values(TYPES).reduce((a, t) => a + t.weight, 0);
@@ -82,6 +83,7 @@ export class Vehicle {
   }
 
   get position() { const t = this.body.translation(); return new THREE.Vector3(t.x, t.y, t.z); } // fresh vector: callers compare cars
+  get pos() { return this.pB || this.position; } // same place, no copying: read it, don't change it
   get speed() { return this.vc.currentVehicleSpeed(); } // m/s along forward axis
   forward(out = _f) { const r = this.body.rotation(); return out.set(1, 0, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w)); }
   yaw() { const f = this.forward(); return Math.atan2(-f.z, f.x); }
@@ -185,16 +187,18 @@ export class Vehicle {
   // damage from bullets, explosions and crashes
   damage(amount, attacker) {
     if (this.dead) return;
+    if (attacker && attacker.kind === 'player') { this.lastAttacker = attacker; this.game.missions?.carDamage(this, Math.min(amount, Math.max(0, this.health))); }
     this.health -= amount;
-    if (attacker && attacker.kind === 'player') this.lastAttacker = attacker;
     if (this.health <= 0 && !this.fireT) { this.fireT = 4 + Math.random() * 2; }
   }
 
   // called once per physics step: crash damage from sudden velocity changes
   postPhysics() {
+    if (!this.driver && this.body.isSleeping()) return;
     const v = this.body.linvel();
     if (this.prevV) {
       const dv = Math.hypot(v.x - this.prevV.x, v.y - this.prevV.y, v.z - this.prevV.z);
+      if (dv > 2) this.onBump?.(Math.hypot(v.x - this.prevV.x, v.z - this.prevV.z));
       if (dv > 6) {
         this.damage(Math.min(300, (dv - 6) * 30));
         Sound.play('crash', this.position);
@@ -211,8 +215,10 @@ export class Vehicle {
       this.lbRed.emissiveIntensity = on && ph ? 6 : 0; this.lbBlue.emissiveIntensity = on && !ph ? 6 : 0;
     }
     if (this.dead) return;
+    if (this.wreck) this.fireT = 0; // scenery: smokes but never explodes
     const fx = this.game.fx;
     this.smokeT -= dt;
+    if (this.health >= 450 && !(this.fireT > 0)) return;
     const hood = new THREE.Vector3(1.7, 1.0, 0).applyQuaternion(this.obj.quaternion).add(this.obj.position);
     if (this.health < 450 && this.smokeT <= 0) { fx.carSmoke(hood, this.health < 200); this.smokeT = this.health < 200 ? 0.05 : 0.12; }
     if (this.fireT > 0) {

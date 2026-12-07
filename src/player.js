@@ -1,3 +1,4 @@
+import { skinTone } from './humans.js';
 import * as THREE from 'three';
 import { clamp, damp, angleDiff } from './util.js';
 import { Arsenal } from './weapons.js';
@@ -9,7 +10,7 @@ export class Player {
   constructor(game, x, z) {
     this.game = game;
     this.kind = 'player';
-    this.h = this.human = game.humans.create({ look: 'm_shirt', shirt: 0x3c4a44, pants: 0x2c3a55, skin: 0xf0d6c0, hair: 0x1b1410, shoes: 0x2a1d14, style: 0, scale: 1 });
+    this.h = this.human = game.humans.create({ look: 'm_shirt', shirt: 0x3c4a44, pants: 0x2c3a55, skin: skinTone(0xd0a084), hair: 0x1b1410, shoes: 0x2a1d14, style: 0, scale: 1 });
     this.h.isPlayer = true;
     Object.assign(this, makeWalker(game.physics, x, z));
     this.cc = makeController(game.physics);
